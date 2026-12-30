@@ -1,8 +1,13 @@
 {
   "name": "ledger-finance-tracker",
   "version": "1.0.0",
+  "description": "Multi-user full-stack personal finance tracker with React, TypeScript, Express, and MySQL.",
+  "license": "MIT",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "concurrently -k -n api,web -c green,cyan \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/index.ts",

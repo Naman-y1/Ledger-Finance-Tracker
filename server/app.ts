@@ -33,8 +33,13 @@ export function createApp(db: DB, options: CreateAppOptions = {}) {
     next();
   });
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok' });
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await db.queryOne('SELECT 1 AS ok');
+      res.json({ status: 'ok', database: 'connected' });
+    } catch {
+      res.status(503).json({ status: 'error', database: 'disconnected' });
+    }
   });
 
   const limiter = new SlidingWindowLimiter();
