@@ -140,11 +140,3 @@ REQUIRE_MYSQL_TESTS=1 npm test
 │   └── pages/              # Home, Auth, Dashboard, Transactions, Accounts, Budgets, Reports, Import
 └── tests/                  # Money, calendar date, ledger API, and multi-user auth/isolation test suites
 ```
-
-## Security & Architecture Notes
-
-- **Session-only ownership**: Every protected route derives `userId` strictly from the verified MySQL session cookie — never from request bodies, queries, or URL parameters. All future domain tables (such as goals, recurring items, or receipts) must follow the same `user_id` ownership rule.
-- **No web-exposed full DB backups**: Users can export only their own data via `GET /api/settings/export` (or CSV/JSON page exports). Full database backup and restore exist exclusively as server-side CLI scripts.
-- **No automatic legacy claiming**: Pre-existing rows with `user_id IS NULL` remain hidden from all accounts until explicitly assigned via `npm run claim-data -- --username <owner>`.
-
-See [SECURITY.md](SECURITY.md) for reporting vulnerabilities and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
