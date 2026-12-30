@@ -1,0 +1,291 @@
+import React, { useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeftRight,
+  BarChart3,
+  Coins,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  PieChart,
+  Plus,
+  Shield,
+  Sun,
+  Upload,
+  Wallet,
+  X,
+} from 'lucide-react';
+import type { SupportedCurrency } from '@shared/types';
+import { SUPPORTED_CURRENCIES } from '@shared/money';
+import { useTheme } from '../lib/theme';
+import { useAuth } from '../lib/authContext';
+import { useLedger } from '../lib/ledgerContext';
+import { useToast } from '../lib/toast';
+import { AccountSecurityModal } from './AccountSecurityModal';
+
+const NAV_ITEMS = [
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, end: false },
+  { to: '/accounts', label: 'Accounts', icon: Wallet, end: false },
+  { to: '/budgets', label: 'Budgets', icon: PieChart, end: false },
+  { to: '/reports', label: 'Reports', icon: BarChart3, end: false },
+  { to: '/import', label: 'Import', icon: Upload, end: false },
+];
+
+export function Layout({ children }: { children: React.ReactNode }) {
+  const { theme, toggleTheme } = useTheme();
+  const { user, logout } = useAuth();
+  const { openAddTransaction, currency, setCurrency, updatingCurrency } = useLedger();
+  const toast = useToast();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+      toast.info('Signed out and cleared local session data');
+      navigate('/', { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  const currentNav =
+    NAV_ITEMS.find((item) =>
+      item.end ? location.pathname === item.to : location.pathname.startsWith(item.to)
+    ) ?? NAV_ITEMS[0];
+
+  const renderSidebarContent = (onNavigate?: () => void) => (
+    <div className="flex h-full flex-col">
+      {/* Brand row */}
+      <div className="flex h-14 items-center justify-between px-4 border-b border-[var(--border)]">
+        <Link to="/" onClick={onNavigate} className="flex items-center gap-2.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]">
+            <span className="font-mono-num text-xs font-semibold tracking-tight">L</span>
+          </div>
+          <span className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
+            Ledger
+          </span>
+        </Link>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={onNavigate}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] lg:hidden"
+            aria-label="Close navigation"
+          >
+            <X className="h-4 w-4" strokeWidth={1.6} />
+          </button>
+        )}
+      </div>
+
+      {/* Quick Add Transaction button */}
+      <div className="p-4 pb-3">
+        <button
+          type="button"
+          onClick={() => {
+            onNavigate?.();
+            openAddTransaction();
+          }}
+          className="flex w-full items-center justify-between rounded-lg bg-[var(--btn-primary-bg)] px-3 py-2 text-sm font-medium text-[var(--btn-primary-text)] transition-colors hover:bg-[var(--btn-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)]"
+        >
+          <span className="flex items-center gap-2">
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
+            <span>Add transaction</span>
+          </span>
+          <span className="hidden sm:inline-flex items-center gap-1 font-mono-num text-[11px] opacity-80">
+            <kbd className="rounded border border-current/25 px-1 py-0.5 leading-none">⌘K</kbd>
+          </span>
+        </button>
+      </div>
+
+      {/* Navigation list */}
+      <nav className="flex-1 px-3 py-2 space-y-0.5" aria-label="Primary navigation">
+        {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            onClick={onNavigate}
+            className={({ isActive }) =>
+              `flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors ${
+                isActive
+                  ? 'bg-[var(--surface-subtle)] font-medium text-[var(--text-primary)] border border-[var(--border)]'
+                  : 'text-[var(--text-secondary)] border border-transparent hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+              }`
+            }
+          >
+            <span className="flex w-5 items-center justify-center">
+              <Icon className="h-4 w-4" strokeWidth={1.6} />
+            </span>
+            <span>{label}</span>
+          </NavLink>
+        ))}
+      </nav>
+
+      {/* Footer controls */}
+      <div className="border-t border-[var(--border)] p-3 space-y-2">
+        <label className="flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-sm text-[var(--text-secondary)]">
+          <span className="flex items-center gap-2.5 shrink-0">
+            <span className="flex w-5 items-center justify-center">
+              <Coins className="h-4 w-4" strokeWidth={1.6} />
+            </span>
+            <span>Currency</span>
+          </span>
+          <select
+            value={currency}
+            disabled={updatingCurrency}
+            onChange={(e) => void setCurrency(e.target.value as SupportedCurrency)}
+            aria-label="Choose currency"
+            className="font-mono-num h-7 rounded-md border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
+          >
+            {SUPPORTED_CURRENCIES.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.code} ({c.symbol})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="flex h-9 w-full items-center justify-between rounded-lg px-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          aria-label="Toggle color theme"
+        >
+          <span className="flex items-center gap-2.5">
+            <span className="flex w-5 items-center justify-center">
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4" strokeWidth={1.6} />
+              ) : (
+                <Moon className="h-4 w-4" strokeWidth={1.6} />
+              )}
+            </span>
+            <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+          </span>
+        </button>
+
+        <div className="flex items-center justify-between px-2.5 pt-1 text-xs text-[var(--text-muted)]">
+          <span>Quick entry</span>
+          <span className="inline-flex items-center gap-1 font-mono-num">
+            <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px]">
+              N
+            </kbd>
+            <span>or</span>
+            <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px]">
+              ⌘K
+            </kbd>
+          </span>
+        </div>
+
+        {user && (
+          <div className="mt-2 pt-2 border-t border-[var(--border)] flex items-center justify-between gap-2 px-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate?.();
+                setSecurityOpen(true);
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--surface-hover)]"
+              title="Account & security settings"
+            >
+              <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.6} />
+              <span className="truncate font-medium text-[var(--text-primary)]">
+                @{user.username}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={() => {
+                onNavigate?.();
+                void handleLogout();
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] disabled:opacity-50"
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut className="h-4 w-4" strokeWidth={1.6} />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-[var(--bg)] text-[var(--text-primary)]">
+      {/* Desktop fixed sidebar */}
+      <aside className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col border-r border-[var(--border)] bg-[var(--surface)] sticky top-0 h-screen">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile collapsible drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/45"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className="relative z-10 w-[264px] max-w-[82vw] bg-[var(--surface)] border-r border-[var(--border)] h-full">
+            {renderSidebarContent(() => setDrawerOpen(false))}
+          </aside>
+        </div>
+      )}
+
+      {/* Main content area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Mobile top header bar */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-4 lg:hidden">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="h-5 w-5" strokeWidth={1.6} />
+            </button>
+            <span className="text-sm font-semibold text-[var(--text-primary)]">
+              {currentNav.label}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+              aria-label="Toggle color theme"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4" strokeWidth={1.6} />
+              ) : (
+                <Moon className="h-4 w-4" strokeWidth={1.6} />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => openAddTransaction()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg)] px-3 text-sm font-medium text-[var(--btn-primary-text)]"
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.75} />
+              <span>Add</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {children}
+        </main>
+      </div>
+
+      <AccountSecurityModal open={securityOpen} onClose={() => setSecurityOpen(false)} />
+    </div>
+  );
+}
