@@ -148,7 +148,3 @@ REQUIRE_MYSQL_TESTS=1 npm test
 - **No automatic legacy claiming**: Pre-existing rows with `user_id IS NULL` remain hidden from all accounts until explicitly assigned via `npm run claim-data -- --username <owner>`.
 
 See [SECURITY.md](SECURITY.md) for reporting vulnerabilities and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
-
-## License
-
-Released under the [MIT License](LICENSE).
