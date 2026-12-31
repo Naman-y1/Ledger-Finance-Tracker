@@ -1,7 +1,8 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import type { DB } from '../db/database.js';
 import { uploadReceiptSchema } from '../../shared/schemas.js';
 import { getAuthUserId } from '../middleware/auth.js';
+import { sendRouteError } from '../services/errors.js';
 import {
   deleteReceiptById,
   getReceiptForDownload,
@@ -9,7 +10,12 @@ import {
   saveTransactionReceipt,
 } from '../services/receipts.js';
 
-export function createReceiptsRouter(db: DB): Router {
+const noopMiddleware: RequestHandler = (_req, _res, next) => next();
+
+export function createReceiptsRouter(
+  db: DB,
+  heavyLimit: RequestHandler = noopMiddleware
+): Router {
   const router = Router();
 
   router.get('/transaction/:transactionId', async (req, res) => {
@@ -26,7 +32,7 @@ export function createReceiptsRouter(db: DB): Router {
     res.json({ items: await listTransactionReceipts(db, userId, txId) });
   });
 
-  router.post('/transaction/:transactionId', async (req, res) => {
+  router.post('/transaction/:transactionId', heavyLimit, async (req, res) => {
     const userId = getAuthUserId(req);
     const txId = String(req.params.transactionId);
     const parsed = uploadReceiptSchema.safeParse(req.body);
@@ -39,8 +45,7 @@ export function createReceiptsRouter(db: DB): Router {
       const saved = await saveTransactionReceipt(db, userId, txId, parsed.data);
       res.status(201).json(saved);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Receipt upload failed';
-      res.status(msg.includes('not found') ? 404 : 400).json({ error: msg });
+      sendRouteError(res, err, 'Receipt upload failed');
     }
   });
 
@@ -51,12 +56,14 @@ export function createReceiptsRouter(db: DB): Router {
       res.status(404).json({ error: 'Receipt not found' });
       return;
     }
+    const safeFilename =
+      file.originalFilename.replace(/[\r\n"\\]/g, '_').trim().slice(0, 140) || 'receipt';
+    const disposition = file.mimeType === 'application/pdf' ? 'attachment' : 'inline';
+
     res.setHeader('Content-Type', file.mimeType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${file.originalFilename.replace(/"/g, '')}"`
-    );
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Content-Disposition', `${disposition}; filename="${safeFilename}"`);
     res.send(file.buffer);
   });
 

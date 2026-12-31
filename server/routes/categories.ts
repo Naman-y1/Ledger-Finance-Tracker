@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import type { DB } from '../db/database.js';
-import { createCategorySchema, updateCategorySchema } from '../../shared/schemas.js';
+import {
+  createCategorySchema,
+  deleteCategoryOptionsSchema,
+  updateCategorySchema,
+} from '../../shared/schemas.js';
 import { getCategoriesWithUsage } from '../services/ledger.js';
 import { getAuthUserId } from '../middleware/auth.js';
 
@@ -96,12 +100,19 @@ export function createCategoriesRouter(db: DB): Router {
       return;
     }
 
-    const mode = String(req.query.mode ?? req.body?.mode ?? 'uncategorize');
-    const targetCategoryId = req.query.targetCategoryId
-      ? String(req.query.targetCategoryId)
-      : req.body?.targetCategoryId
-        ? String(req.body.targetCategoryId)
-        : null;
+    const parsedDelete = deleteCategoryOptionsSchema.safeParse({
+      mode: req.query.mode ?? req.body?.mode ?? 'uncategorize',
+      targetCategoryId: req.query.targetCategoryId ?? req.body?.targetCategoryId ?? null,
+    });
+    if (!parsedDelete.success) {
+      res.status(400).json({
+        error: parsedDelete.error.issues[0]?.message ?? 'Invalid category deletion options',
+      });
+      return;
+    }
+
+    const mode = parsedDelete.data.mode;
+    const targetCategoryId = parsedDelete.data.targetCategoryId ?? null;
 
     if (mode === 'reassign') {
       if (!targetCategoryId || targetCategoryId === id) {
@@ -131,6 +142,18 @@ export function createCategoriesRouter(db: DB): Router {
           [targetCategoryId, id, userId]
         );
         affectedTransactions = updateRes.affectedRows;
+        await tx.execute(
+          'UPDATE transaction_splits SET category_id = ? WHERE category_id = ? AND user_id = ?',
+          [targetCategoryId, id, userId]
+        );
+        await tx.execute(
+          'UPDATE recurring_rules SET category_id = ? WHERE category_id = ? AND user_id = ?',
+          [targetCategoryId, id, userId]
+        );
+        await tx.execute(
+          'UPDATE categorization_rules SET category_id = ? WHERE category_id = ? AND user_id = ?',
+          [targetCategoryId, id, userId]
+        );
       } else {
         const updateRes = await tx.execute(
           'UPDATE transactions SET category_id = NULL WHERE category_id = ? AND user_id = ?',

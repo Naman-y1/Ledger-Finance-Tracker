@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import type { DB } from '../db/database.js';
 import { seedSampleDataForUser } from '../db/seed.js';
 import { updateSettingsSchema } from '../../shared/schemas.js';
@@ -6,7 +6,9 @@ import { exportUserData, getUserSettings } from '../services/ledger.js';
 import { extractRequestMeta, recordAuditLog } from '../services/audit.js';
 import { getAuthUserId } from '../middleware/auth.js';
 
-export function createSettingsRouter(db: DB): Router {
+const noopMiddleware: RequestHandler = (_req, _res, next) => next();
+
+export function createSettingsRouter(db: DB, heavyLimit: RequestHandler = noopMiddleware): Router {
   const router = Router();
 
   router.get('/', async (req, res) => {
@@ -76,7 +78,7 @@ export function createSettingsRouter(db: DB): Router {
     res.status(201).json(result);
   });
 
-  router.get('/export', async (req, res) => {
+  router.get('/export', heavyLimit, async (req, res) => {
     const userId = getAuthUserId(req);
     const exported = await exportUserData(db, userId);
     await recordAuditLog(db, {

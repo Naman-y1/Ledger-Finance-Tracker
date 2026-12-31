@@ -223,9 +223,10 @@ export async function initializeSchema(db: DB): Promise<void> {
       username VARCHAR(32) NOT NULL,
       username_lower VARCHAR(32) NOT NULL UNIQUE,
       password_hash VARCHAR(255) NOT NULL,
-      totp_secret VARCHAR(128) NULL,
-      totp_pending_secret VARCHAR(128) NULL,
+      totp_secret VARCHAR(255) NULL,
+      totp_pending_secret VARCHAR(255) NULL,
       totp_enabled TINYINT NOT NULL DEFAULT 0,
+      totp_last_used_step BIGINT NULL,
       created_at VARCHAR(32) NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
@@ -252,6 +253,7 @@ export async function initializeSchema(db: DB): Promise<void> {
     CREATE TABLE IF NOT EXISTS twofa_challenges (
       token_hash CHAR(64) PRIMARY KEY,
       user_id VARCHAR(36) NOT NULL,
+      failed_attempts INT NOT NULL DEFAULT 0,
       expires_at VARCHAR(32) NOT NULL,
       created_at VARCHAR(32) NOT NULL,
       INDEX idx_twofa_user (user_id),
@@ -534,9 +536,11 @@ export async function initializeSchema(db: DB): Promise<void> {
   await ensureUserIdColumn(db, 'transactions');
   await ensureUserIdColumn(db, 'budgets');
 
-  await ensureColumn(db, 'users', 'totp_secret', 'totp_secret VARCHAR(128) NULL');
-  await ensureColumn(db, 'users', 'totp_pending_secret', 'totp_pending_secret VARCHAR(128) NULL');
+  await ensureColumn(db, 'users', 'totp_secret', 'totp_secret VARCHAR(255) NULL');
+  await ensureColumn(db, 'users', 'totp_pending_secret', 'totp_pending_secret VARCHAR(255) NULL');
   await ensureColumn(db, 'users', 'totp_enabled', 'totp_enabled TINYINT NOT NULL DEFAULT 0');
+  await ensureColumn(db, 'users', 'totp_last_used_step', 'totp_last_used_step BIGINT NULL');
+  await ensureColumn(db, 'twofa_challenges', 'failed_attempts', 'failed_attempts INT NOT NULL DEFAULT 0');
 
   await ensureColumn(db, 'sessions', 'id', 'id VARCHAR(36) NULL');
   await ensureColumn(db, 'sessions', 'ip_address', "ip_address VARCHAR(64) NOT NULL DEFAULT ''");

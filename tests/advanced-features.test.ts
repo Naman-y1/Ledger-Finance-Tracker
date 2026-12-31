@@ -712,7 +712,10 @@ describe('6-Pillar Full-Stack Features & Multi-User Isolation', () => {
     expect(setup.data.secret.length).toBeGreaterThanOrEqual(16);
     expect(setup.data.qr_svg).toContain('<svg');
 
-    const validTotp = generateTotpCode(setup.data.secret);
+    // Use strictly ascending TOTP steps within the +/-1 step skew window
+    // so RFC 6238 replay protection allows setup -> login -> disable in one fast test
+    const nowMs = Date.now();
+    const validTotp = generateTotpCode(setup.data.secret, nowMs - 30_000);
     const verified = await reqJson<{ user: { totp_enabled: boolean } }>('/api/auth/2fa/verify', {
       method: 'POST',
       cookie: cookieA,
@@ -720,6 +723,8 @@ describe('6-Pillar Full-Stack Features & Multi-User Isolation', () => {
     });
     expect(verified.status).toBe(200);
     expect(verified.data.user.totp_enabled).toBe(true);
+    // Session rotates when enabling 2FA (browser adopts Set-Cookie automatically)
+    if (verified.cookie) cookieA = verified.cookie;
 
     // Login now requires 2FA challenge step (must NOT issue session cookie yet!)
     const login2fa = await reqJson<{ requires_2fa?: boolean; challenge_token?: string }>(
@@ -748,7 +753,7 @@ describe('6-Pillar Full-Stack Features & Multi-User Isolation', () => {
         method: 'POST',
         body: {
           challenge_token: login2fa.data.challenge_token,
-          code: generateTotpCode(setup.data.secret),
+          code: generateTotpCode(setup.data.secret, nowMs),
         },
       }
     );
@@ -779,10 +784,14 @@ describe('6-Pillar Full-Stack Features & Multi-User Isolation', () => {
     const disabled = await reqJson<{ user: { totp_enabled: boolean } }>('/api/auth/2fa/disable', {
       method: 'POST',
       cookie: cookieA,
-      body: { password: 'StrongPasswordA1!', code: generateTotpCode(setup.data.secret) },
+      body: {
+        password: 'StrongPasswordA1!',
+        code: generateTotpCode(setup.data.secret, nowMs + 30_000),
+      },
     });
     expect(disabled.status).toBe(200);
     expect(disabled.data.user.totp_enabled).toBe(false);
+    if (disabled.cookie) cookieA = disabled.cookie;
 
     // Check In-App Audit Log contains all key security events
     const logs = await reqJson<{ items: Array<{ event_type: string }> }>('/api/auth/audit-logs', {

@@ -11,16 +11,19 @@ import type {
   TotpSetupResponse,
 } from '../../shared/types.js';
 import { recordAuditLog, type RequestClientMeta } from './audit.js';
+import { decryptAtRest, encryptAtRest } from './crypto.js';
 import {
   buildOtpauthUri,
   generateQrSvg,
   generateTotpSecret,
-  verifyTotpCode,
+  verifyTotpCodeWithStep,
 } from './totp.js';
 
 export const SESSION_COOKIE_NAME = 'ledger_session';
-export const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days
+export const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days absolute TTL
+export const SESSION_IDLE_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days idle timeout
 const TWOFA_CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_TWOFA_FAILED_ATTEMPTS = 5;
 const RECOVERY_CODE_COUNT = 8;
 const RECOVERY_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -145,7 +148,8 @@ export function parseCookies(header?: string): Record<string, string> {
 function shouldUseSecureCookie(req: Request): boolean {
   if (process.env.COOKIE_SECURE === 'true') return true;
   if (process.env.COOKIE_SECURE === 'false') return false;
-  return Boolean(req.secure || req.headers['x-forwarded-proto'] === 'https');
+  // Rely exclusively on Express req.secure (only honors X-Forwarded-Proto when TRUST_PROXY is set)
+  return Boolean(req.secure);
 }
 
 export function setSessionCookie(req: Request, res: Response, token: string): void {
@@ -236,18 +240,20 @@ async function insertSessionRow(
 export async function lookupSession(db: DB, rawToken: string): Promise<AuthUser | null> {
   if (!rawToken) return null;
   const tokenHash = hashSessionToken(rawToken);
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
 
   const row = await db.queryOne<{
     token_hash: string;
     id: string | null;
     user_id: string;
     expires_at: string;
+    last_seen_at: string;
     username: string;
     created_at: string;
     totp_enabled: number;
   }>(
-    `SELECT s.token_hash, s.id, s.user_id, s.expires_at, u.username, u.created_at, u.totp_enabled
+    `SELECT s.token_hash, s.id, s.user_id, s.expires_at, s.last_seen_at, u.username, u.created_at, u.totp_enabled
      FROM sessions s
      INNER JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ?`,
@@ -256,7 +262,11 @@ export async function lookupSession(db: DB, rawToken: string): Promise<AuthUser 
 
   if (!row) return null;
 
-  if (row.expires_at <= nowIso) {
+  const lastSeenMs = Date.parse(row.last_seen_at);
+  const isIdleExpired =
+    Number.isFinite(lastSeenMs) && now.getTime() - lastSeenMs > SESSION_IDLE_TTL_SECONDS * 1000;
+
+  if (row.expires_at <= nowIso || isIdleExpired) {
     await db.execute('DELETE FROM sessions WHERE token_hash = ?', [tokenHash]);
     return null;
   }
@@ -558,8 +568,13 @@ export async function verifyTwoFactorLogin(
   const challengeHash = hashSessionToken(params.challenge_token);
   const nowIso = new Date().toISOString();
 
-  const ch = await db.queryOne<{ token_hash: string; user_id: string; expires_at: string }>(
-    'SELECT token_hash, user_id, expires_at FROM twofa_challenges WHERE token_hash = ?',
+  const ch = await db.queryOne<{
+    token_hash: string;
+    user_id: string;
+    failed_attempts: number;
+    expires_at: string;
+  }>(
+    'SELECT token_hash, user_id, failed_attempts, expires_at FROM twofa_challenges WHERE token_hash = ?',
     [challengeHash]
   );
 
@@ -570,22 +585,51 @@ export async function verifyTwoFactorLogin(
     throw new AuthError(401, 'Verification challenge expired. Please sign in again.');
   }
 
-  const userRow = await db.queryOne<{ id: string; totp_secret: string | null }>(
-    'SELECT id, totp_secret FROM users WHERE id = ?',
-    [ch.user_id]
-  );
+  if (Number(ch.failed_attempts ?? 0) >= MAX_TWOFA_FAILED_ATTEMPTS) {
+    await db.execute('DELETE FROM twofa_challenges WHERE token_hash = ?', [challengeHash]);
+    throw new AuthError(401, 'Too many invalid verification attempts. Please sign in again.');
+  }
+
+  const userRow = await db.queryOne<{
+    id: string;
+    totp_secret: string | null;
+    totp_last_used_step: number | null;
+  }>('SELECT id, totp_secret, totp_last_used_step FROM users WHERE id = ?', [ch.user_id]);
   if (!userRow?.totp_secret) {
     throw new AuthError(401, 'Two-factor authentication is not configured');
   }
 
+  const plainSecret = decryptAtRest(userRow.totp_secret);
+  const lastStep =
+    userRow.totp_last_used_step === null || userRow.totp_last_used_step === undefined
+      ? null
+      : Number(userRow.totp_last_used_step);
+
   let usedRecoveryCode = false;
-  let verified = verifyTotpCode(userRow.totp_secret, params.code);
+  const totpCheck = verifyTotpCodeWithStep(plainSecret, params.code, Date.now(), lastStep);
+  let verified = totpCheck.valid;
   if (!verified) {
     usedRecoveryCode = await consumeRecoveryCode(db, ch.user_id, params.code);
     verified = usedRecoveryCode;
   }
 
   if (!verified) {
+    const nextAttempts = Number(ch.failed_attempts ?? 0) + 1;
+    if (nextAttempts >= MAX_TWOFA_FAILED_ATTEMPTS) {
+      await db.execute('DELETE FROM twofa_challenges WHERE token_hash = ?', [challengeHash]);
+      await recordAuditLog(db, {
+        userId: ch.user_id,
+        eventType: 'login_2fa_locked',
+        meta,
+        detail: '2FA challenge invalidated after 5 failed attempts',
+      });
+      throw new AuthError(401, 'Too many invalid verification attempts. Please sign in again.');
+    }
+
+    await db.execute(
+      'UPDATE twofa_challenges SET failed_attempts = failed_attempts + 1 WHERE token_hash = ?',
+      [challengeHash]
+    );
     await recordAuditLog(db, {
       userId: ch.user_id,
       eventType: 'login_2fa_failed',
@@ -597,7 +641,23 @@ export async function verifyTwoFactorLogin(
 
   let token = '';
   await db.withTransaction(async (tx) => {
-    await tx.execute('DELETE FROM twofa_challenges WHERE token_hash = ?', [challengeHash]);
+    if (!usedRecoveryCode && totpCheck.matchedStep !== null) {
+      // Atomic replay guard against concurrent submissions of the same TOTP step
+      const stepRes = await tx.execute(
+        'UPDATE users SET totp_last_used_step = ? WHERE id = ? AND (totp_last_used_step IS NULL OR totp_last_used_step < ?)',
+        [totpCheck.matchedStep, ch.user_id, totpCheck.matchedStep]
+      );
+      if (stepRes.affectedRows !== 1) {
+        throw new AuthError(401, 'Verification code has already been used. Wait for the next code.');
+      }
+    }
+
+    const delRes = await tx.execute('DELETE FROM twofa_challenges WHERE token_hash = ?', [
+      challengeHash,
+    ]);
+    if (delRes.affectedRows !== 1) {
+      throw new AuthError(401, 'Verification challenge expired. Please sign in again.');
+    }
     token = await insertSessionRow(tx, ch.user_id, meta);
   });
 
@@ -622,7 +682,10 @@ export async function startTotpSetup(db: DB, userId: string): Promise<TotpSetupR
   if (!row) throw new AuthError(404, 'Account not found');
 
   const secret = generateTotpSecret();
-  await db.execute('UPDATE users SET totp_pending_secret = ? WHERE id = ?', [secret, userId]);
+  await db.execute('UPDATE users SET totp_pending_secret = ? WHERE id = ?', [
+    encryptAtRest(secret),
+    userId,
+  ]);
   const otpauth_uri = buildOtpauthUri(row.username, secret);
   const qr_svg = await generateQrSvg(otpauth_uri);
 
@@ -634,7 +697,7 @@ export async function confirmTotpSetup(
   userId: string,
   code: string,
   meta?: Partial<RequestClientMeta>
-): Promise<AuthUser> {
+): Promise<{ user: AuthUser; token: string }> {
   const row = await db.queryOne<{ totp_pending_secret: string | null }>(
     'SELECT totp_pending_secret FROM users WHERE id = ?',
     [userId]
@@ -643,25 +706,33 @@ export async function confirmTotpSetup(
     throw new AuthError(400, 'Start 2FA setup first before verifying a code');
   }
 
-  if (!verifyTotpCode(row.totp_pending_secret, code)) {
+  const plainPending = decryptAtRest(row.totp_pending_secret);
+  const check = verifyTotpCodeWithStep(plainPending, code);
+  if (!check.valid || check.matchedStep === null) {
     throw new AuthError(401, 'Invalid 6-digit code. Check your authenticator clock and retry.');
   }
 
-  await db.execute(
-    'UPDATE users SET totp_secret = ?, totp_pending_secret = NULL, totp_enabled = 1 WHERE id = ?',
-    [row.totp_pending_secret, userId]
-  );
+  let newToken = '';
+  await db.withTransaction(async (tx) => {
+    await tx.execute(
+      'UPDATE users SET totp_secret = ?, totp_pending_secret = NULL, totp_enabled = 1, totp_last_used_step = ? WHERE id = ?',
+      [encryptAtRest(plainPending), check.matchedStep, userId]
+    );
+    // Rotate active session and revoke older pre-2FA sessions
+    await tx.execute('DELETE FROM sessions WHERE user_id = ?', [userId]);
+    newToken = await insertSessionRow(tx, userId, meta);
+  });
 
   await recordAuditLog(db, {
     userId,
     eventType: 'totp_enabled',
     meta,
-    detail: 'Enabled authenticator app 2FA',
+    detail: 'Enabled authenticator app 2FA and rotated session',
   });
 
   const user = await getAuthUserRecord(db, userId);
   if (!user) throw new AuthError(404, 'Account not found');
-  return user;
+  return { user, token: newToken };
 }
 
 export async function disableTotp(
@@ -669,12 +740,15 @@ export async function disableTotp(
   userId: string,
   params: { password: string; code: string },
   meta?: Partial<RequestClientMeta>
-): Promise<AuthUser> {
+): Promise<{ user: AuthUser; token: string }> {
   const row = await db.queryOne<{
     password_hash: string;
     totp_secret: string | null;
     totp_enabled: number;
-  }>('SELECT password_hash, totp_secret, totp_enabled FROM users WHERE id = ?', [userId]);
+    totp_last_used_step: number | null;
+  }>('SELECT password_hash, totp_secret, totp_enabled, totp_last_used_step FROM users WHERE id = ?', [
+    userId,
+  ]);
 
   if (!row) throw new AuthError(404, 'Account not found');
   if (Number(row.totp_enabled) !== 1 || !row.totp_secret) {
@@ -684,7 +758,14 @@ export async function disableTotp(
   const pwOk = await verifySecret(params.password, row.password_hash);
   if (!pwOk) throw new AuthError(401, 'Password is incorrect');
 
-  let codeOk = verifyTotpCode(row.totp_secret, params.code);
+  const plainSecret = decryptAtRest(row.totp_secret);
+  const lastStep =
+    row.totp_last_used_step === null || row.totp_last_used_step === undefined
+      ? null
+      : Number(row.totp_last_used_step);
+
+  const check = verifyTotpCodeWithStep(plainSecret, params.code, Date.now(), lastStep);
+  let codeOk = check.valid;
   if (!codeOk) {
     codeOk = await consumeRecoveryCode(db, userId, params.code);
   }
@@ -692,21 +773,26 @@ export async function disableTotp(
     throw new AuthError(401, 'Invalid authenticator or recovery code');
   }
 
-  await db.execute(
-    'UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL, totp_enabled = 0 WHERE id = ?',
-    [userId]
-  );
+  let newToken = '';
+  await db.withTransaction(async (tx) => {
+    await tx.execute(
+      'UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL, totp_enabled = 0, totp_last_used_step = NULL WHERE id = ?',
+      [userId]
+    );
+    await tx.execute('DELETE FROM sessions WHERE user_id = ?', [userId]);
+    newToken = await insertSessionRow(tx, userId, meta);
+  });
 
   await recordAuditLog(db, {
     userId,
     eventType: 'totp_disabled',
     meta,
-    detail: 'Disabled authenticator app 2FA',
+    detail: 'Disabled authenticator app 2FA and rotated session',
   });
 
   const user = await getAuthUserRecord(db, userId);
   if (!user) throw new AuthError(404, 'Account not found');
-  return user;
+  return { user, token: newToken };
 }
 
 export async function changeUserPassword(

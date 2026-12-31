@@ -11,6 +11,7 @@ import {
   createSavingsGoal,
   listSavingsGoals,
 } from '../services/goals.js';
+import { sendRouteError } from '../services/errors.js';
 
 export function createGoalsRouter(db: DB): Router {
   const router = Router();
@@ -35,8 +36,7 @@ export function createGoalsRouter(db: DB): Router {
       const created = await createSavingsGoal(db, userId, parsed.data);
       res.status(201).json(created);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to create goal';
-      res.status(msg.includes('not found') ? 404 : 400).json({ error: msg });
+      sendRouteError(res, err, 'Failed to create goal');
     }
   });
 
@@ -134,8 +134,7 @@ export function createGoalsRouter(db: DB): Router {
       );
       res.json(updated);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Contribution failed';
-      res.status(msg.includes('not found') ? 404 : 400).json({ error: msg });
+      sendRouteError(res, err, 'Contribution failed');
     }
   });
 

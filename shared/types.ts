@@ -484,3 +484,14 @@ export interface CsvCommitResponse {
   skipped: number;
   errors: number;
 }
+
+export interface ParsedStatementResponse {
+  file_type: 'csv' | 'xls' | 'xlsx' | 'pdf';
+  headers: string[];
+  rows: string[][];
+  sheet_names?: string[];
+  active_sheet?: string;
+  page_count?: number;
+  warnings: string[];
+  raw_sample_lines?: string[];
+}

@@ -192,11 +192,11 @@ function buildValidDate(year: number, month: number, day: number): string | null
  * Parses CSV date values according to selected DateFormatOption, returning YYYY-MM-DD or null.
  */
 export function parseFlexibleDate(raw: string, format: DateFormatOption = 'auto'): string | null {
-  const s = raw.trim().replace(/\s+.*$/, (tail) => {
-    // Keep month-name dates like "Jan 15, 2026", strip time suffixes like "2026-01-15 14:22:00"
-    if (/^\s+\d{1,2}:\d{2}/.test(tail)) return '';
-    return tail;
-  });
+  const s = raw
+    .trim()
+    // Strip trailing timestamps like " 14:22:00", " 02:15 PM", "T14:22:00Z"
+    .replace(/(?:T|\s+)\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?(?:\s*Z|[+-]\d{2}:?\d{2})?$/i, '')
+    .trim();
   if (!s) return null;
 
   // Strip ISO time part e.g. 2026-03-01T12:00:00Z
@@ -210,14 +210,14 @@ export function parseFlexibleDate(raw: string, format: DateFormatOption = 'auto'
     return buildValidDate(Number(slashYmd[1]), Number(slashYmd[2]), Number(slashYmd[3]));
   }
 
-  // Named month: "Jan 15, 2026" or "15 Jan 2026" or "January 5 2026"
+  // Named month: "Jan 15, 2026", "15 Jan 2026", "15-Dec-2026", "15/Dec/2026", "January 5 2026"
   if (format === 'auto' || format === 'MMM DD, YYYY') {
-    const mdy = /^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{2,4})$/.exec(s);
+    const mdy = /^([A-Za-z]+)\.?[\s/-]+(\d{1,2}),?[\s/-]+(\d{2,4})$/.exec(s);
     if (mdy) {
       const m = MONTH_LOOKUP[mdy[1].toLowerCase()];
       if (m) return buildValidDate(Number(mdy[3]), m, Number(mdy[2]));
     }
-    const dmy = /^(\d{1,2})\s+([A-Za-z]+)\.?,?\s+(\d{2,4})$/.exec(s);
+    const dmy = /^(\d{1,2})[\s/-]+([A-Za-z]+)\.?,?[\s/-]+(\d{2,4})$/.exec(s);
     if (dmy) {
       const m = MONTH_LOOKUP[dmy[2].toLowerCase()];
       if (m) return buildValidDate(Number(dmy[3]), m, Number(dmy[1]));

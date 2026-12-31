@@ -613,6 +613,10 @@ export interface TransactionQueryFilters {
   pageSize?: number;
 }
 
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 export async function queryTransactions(
   db: DB,
   userId: string,
@@ -622,8 +626,11 @@ export async function queryTransactions(
   const params: (string | number)[] = [userId];
 
   if (filters.search && filters.search.trim()) {
-    const pattern = `%${filters.search.trim().toLowerCase()}%`;
-    conditions.push('(LOWER(t.merchant) LIKE ? OR LOWER(t.note) LIKE ? OR LOWER(COALESCE(t.tags_json, \'\')) LIKE ?)');
+    const cleanSearch = escapeLikePattern(filters.search.trim().slice(0, 100).toLowerCase());
+    const pattern = `%${cleanSearch}%`;
+    conditions.push(
+      "(LOWER(t.merchant) LIKE ? ESCAPE '\\\\' OR LOWER(t.note) LIKE ? ESCAPE '\\\\' OR LOWER(COALESCE(t.tags_json, '')) LIKE ? ESCAPE '\\\\')"
+    );
     params.push(pattern, pattern, pattern);
   }
   if (filters.accountId) {
@@ -661,8 +668,9 @@ export async function queryTransactions(
     params.push(filters.reimbursementStatus);
   }
   if (filters.tag && filters.tag.trim()) {
-    conditions.push('LOWER(COALESCE(t.tags_json, \'\')) LIKE ?');
-    params.push(`%"${filters.tag.trim().toLowerCase()}"%`);
+    const cleanTag = escapeLikePattern(filters.tag.trim().slice(0, 64).toLowerCase());
+    conditions.push("LOWER(COALESCE(t.tags_json, '')) LIKE ? ESCAPE '\\\\'");
+    params.push(`%"${cleanTag}"%`);
   }
 
   const whereSql = `WHERE ${conditions.join(' AND ')}`;

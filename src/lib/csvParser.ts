@@ -92,7 +92,7 @@ export function autoDetectMapping(headers: string[]): CsvColumnMapping {
   };
 
   const dateColumn =
-    findHeader([/^date$/i, /post(ed)?\s*date/i, /trans(action)?\s*date/i, /date/i]) ||
+    findHeader([/^date$/i, /post(ed)?\s*date/i, /trans(action)?\s*date/i, /txn\s*date/i, /value\s*date/i, /date/i]) ||
     headers[0] ||
     '';
 
@@ -100,15 +100,18 @@ export function autoDetectMapping(headers: string[]): CsvColumnMapping {
     findHeader([
       /^merchant$/i,
       /^description$/i,
+      /^particulars?$/i,
+      /^remarks?$/i,
+      /^narration$/i,
       /^payee$/i,
       /^name$/i,
-      /merchant|description|payee|details|vendor/i,
+      /merchant|description|particular|remark|narration|payee|details|vendor/i,
     ]) ||
     headers[1] ||
     '';
 
-  const debitColumn = findHeader([/^debit$/i, /withdrawal|outflow|charge|debit/i]);
-  const creditColumn = findHeader([/^credit$/i, /deposit|inflow|credit/i]);
+  const debitColumn = findHeader([/^debit$/i, /^dr\.?$/i, /withdraw(al)?|outflow|charge|debit/i]);
+  const creditColumn = findHeader([/^credit$/i, /^cr\.?$/i, /deposit|inflow|credit/i]);
   const amountColumn = findHeader([/^amount$/i, /^total$/i, /^value$/i, /amount/i]);
   const categoryColumn = findHeader([/^category$/i, /category|group/i]);
   const noteColumn = findHeader([/^note$/i, /^memo$/i, /note|memo|reference/i]);

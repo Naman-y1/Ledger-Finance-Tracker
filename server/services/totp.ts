@@ -62,6 +62,49 @@ export function generateTotpCode(secret: string, timestampMs = Date.now(), stepS
   return String(binary % 1_000_000).padStart(6, '0');
 }
 
+export interface TotpVerificationResult {
+  valid: boolean;
+  matchedStep: number | null;
+}
+
+/**
+ * Verifies a 6-digit RFC 6238 TOTP code with +/- 1 step (30s) clock-skew window
+ * using constant-time comparison, returning the matched 30s time-step counter
+ * and rejecting replays at or below `lastUsedStep`.
+ */
+export function verifyTotpCodeWithStep(
+  secret: string,
+  inputCode: string,
+  timestampMs = Date.now(),
+  lastUsedStep?: number | null
+): TotpVerificationResult {
+  const clean = inputCode.replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(clean)) return { valid: false, matchedStep: null };
+
+  const currentStep = Math.floor(timestampMs / 1000 / 30);
+  const inputBuf = Buffer.from(clean, 'utf8');
+  let matchedStep: number | null = null;
+
+  for (const offset of [-1, 0, 1]) {
+    const step = currentStep + offset;
+    const candidate = generateTotpCode(secret, step * 30_000);
+    const candBuf = Buffer.from(candidate, 'utf8');
+    if (candBuf.length === inputBuf.length && crypto.timingSafeEqual(candBuf, inputBuf)) {
+      matchedStep = step;
+    }
+  }
+
+  if (matchedStep === null) {
+    return { valid: false, matchedStep: null };
+  }
+
+  if (lastUsedStep !== null && lastUsedStep !== undefined && matchedStep <= lastUsedStep) {
+    return { valid: false, matchedStep: null };
+  }
+
+  return { valid: true, matchedStep };
+}
+
 /**
  * Verifies a 6-digit RFC 6238 TOTP code with +/- 1 step (30s) clock-skew window
  * using constant-time comparison.
@@ -71,19 +114,7 @@ export function verifyTotpCode(
   inputCode: string,
   timestampMs = Date.now()
 ): boolean {
-  const clean = inputCode.replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(clean)) return false;
-
-  const inputBuf = Buffer.from(clean, 'utf8');
-  let matched = false;
-  for (const offset of [-1, 0, 1]) {
-    const candidate = generateTotpCode(secret, timestampMs + offset * 30_000);
-    const candBuf = Buffer.from(candidate, 'utf8');
-    if (candBuf.length === inputBuf.length && crypto.timingSafeEqual(candBuf, inputBuf)) {
-      matched = true;
-    }
-  }
-  return matched;
+  return verifyTotpCodeWithStep(secret, inputCode, timestampMs).valid;
 }
 
 export function buildOtpauthUri(username: string, secret: string): string {

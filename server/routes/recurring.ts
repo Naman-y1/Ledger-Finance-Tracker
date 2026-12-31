@@ -4,11 +4,15 @@ import type { DB } from '../db/database.js';
 import {
   approvePendingRecurringSchema,
   createRecurringRuleSchema,
+  dateStringSchema,
+  runRecurringSchema,
   updateRecurringRuleSchema,
 } from '../../shared/schemas.js';
 import { getTodayDate } from '../../shared/dates.js';
 import { getAuthUserId } from '../middleware/auth.js';
+import { sendRouteError } from '../services/errors.js';
 import {
+  addDaysToDate,
   approvePendingOccurrence,
   computeInitialDueDate,
   listPendingRecurringItems,
@@ -17,12 +21,28 @@ import {
   skipPendingOccurrence,
 } from '../services/recurring.js';
 
+function validateRecurringHorizon(dateStr: string): string | null {
+  const parsed = dateStringSchema.safeParse(dateStr);
+  if (!parsed.success) return null;
+  const maxAllowed = addDaysToDate(getTodayDate(), 366);
+  if (parsed.data > maxAllowed) return null;
+  return parsed.data;
+}
+
 export function createRecurringRouter(db: DB): Router {
   const router = Router();
 
   router.get('/', async (req, res) => {
     const userId = getAuthUserId(req);
-    const asOf = req.query.asOf ? String(req.query.asOf) : getTodayDate();
+    let asOf = getTodayDate();
+    if (req.query.asOf !== undefined && String(req.query.asOf).trim() !== '') {
+      const valid = validateRecurringHorizon(String(req.query.asOf).trim());
+      if (!valid) {
+        res.status(400).json({ error: 'Invalid asOf date (expected YYYY-MM-DD within 1 year)' });
+        return;
+      }
+      asOf = valid;
+    }
     await processDueRecurringRules(db, userId, asOf);
     const [rules, pending] = await Promise.all([
       listRecurringRules(db, userId),
@@ -33,7 +53,20 @@ export function createRecurringRouter(db: DB): Router {
 
   router.post('/run', async (req, res) => {
     const userId = getAuthUserId(req);
-    const upToDate = req.body?.upToDate ? String(req.body.upToDate) : getTodayDate();
+    const parsed = runRecurringSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid upToDate' });
+      return;
+    }
+    let upToDate = getTodayDate();
+    if (parsed.data.upToDate) {
+      const valid = validateRecurringHorizon(parsed.data.upToDate);
+      if (!valid) {
+        res.status(400).json({ error: 'upToDate cannot be more than 1 year in the future' });
+        return;
+      }
+      upToDate = valid;
+    }
     const stats = await processDueRecurringRules(db, userId, upToDate);
     const [rules, pending] = await Promise.all([
       listRecurringRules(db, userId),
@@ -245,8 +278,7 @@ export function createRecurringRouter(db: DB): Router {
       );
       res.status(201).json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Approval failed';
-      res.status(msg.includes('not found') ? 404 : 400).json({ error: msg });
+      sendRouteError(res, err, 'Approval failed');
     }
   });
 

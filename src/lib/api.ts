@@ -19,6 +19,7 @@ import type {
   LoginResponse,
   NumberFormatStyle,
   PaginatedTransactions,
+  ParsedStatementResponse,
   PendingRecurringItem,
   ReceiptAttachment,
   ReconciliationStatus,
@@ -602,9 +603,16 @@ export const api = {
     return request(`/api/rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  // CSV Imports
+  // CSV / Excel / PDF Imports
   getImportBatches(): Promise<{ items: ImportBatch[] }> {
     return request('/api/imports/batches');
+  },
+  parseStatementFile(body: {
+    filename: string;
+    data_base64: string;
+    sheet_name?: string;
+  }): Promise<ParsedStatementResponse> {
+    return request('/api/imports/parse-file', { method: 'POST', body: JSON.stringify(body) });
   },
   previewCsvImport(body: {
     account_id: string;

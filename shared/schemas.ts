@@ -167,20 +167,20 @@ export const createTransactionSchema = z
     if (data.type === 'transfer') {
       if (!data.to_account_id) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['to_account_id'],
           message: 'Destination account is required for transfers',
         });
       } else if (data.to_account_id === data.account_id) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['to_account_id'],
           message: 'Source and destination accounts must be different',
         });
       }
       if (data.splits.length > 0) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['splits'],
           message: 'Transfers cannot have category splits',
         });
@@ -188,7 +188,7 @@ export const createTransactionSchema = z
     }
     if (data.is_refund && data.type !== 'expense') {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['is_refund'],
         message: 'Only expense transactions can be marked as refunds',
       });
@@ -197,7 +197,7 @@ export const createTransactionSchema = z
       const splitSum = data.splits.reduce((acc, s) => acc + s.amount_minor, 0);
       if (splitSum !== data.amount_minor) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['splits'],
           message: 'Split amounts must sum exactly to the transaction total',
         });
@@ -205,7 +205,7 @@ export const createTransactionSchema = z
     }
     if (data.reimbursable_minor > data.amount_minor) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['reimbursable_minor'],
         message: 'Reimbursable amount cannot exceed total transaction amount',
       });
@@ -234,7 +234,7 @@ export const updateTransactionSchema = z
     if (data.type === 'transfer' && data.to_account_id && data.account_id) {
       if (data.to_account_id === data.account_id) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['to_account_id'],
           message: 'Source and destination accounts must be different',
         });
@@ -244,7 +244,7 @@ export const updateTransactionSchema = z
       const splitSum = data.splits.reduce((acc, s) => acc + s.amount_minor, 0);
       if (splitSum !== data.amount_minor) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['splits'],
           message: 'Split amounts must sum exactly to the transaction total',
         });
@@ -265,7 +265,24 @@ export const reconcileFinishSchema = z.object({
   account_id: z.string().min(1, 'Account is required'),
   statement_date: dateStringSchema,
   statement_balance_minor: safeMinorSchema,
-  transaction_ids: z.array(z.string().min(1)),
+  transaction_ids: z
+    .array(z.string().min(1).max(64))
+    .max(2000, 'Too many transactions in a single reconciliation batch'),
+});
+
+export const runRecurringSchema = z.object({
+  upToDate: dateStringSchema.optional(),
+});
+
+export const evaluateRuleSchema = z.object({
+  merchant: z.string().max(200).default(''),
+  note: z.string().max(500).default(''),
+  type: z.enum(['income', 'expense']).default('expense'),
+});
+
+export const deleteCategoryOptionsSchema = z.object({
+  mode: z.enum(['uncategorize', 'reassign']).default('uncategorize'),
+  targetCategoryId: z.string().min(1).max(64).nullable().optional(),
 });
 
 export const createRecurringRuleSchema = z
@@ -292,13 +309,13 @@ export const createRecurringRuleSchema = z
     if (data.type === 'transfer') {
       if (!data.to_account_id) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['to_account_id'],
           message: 'Destination account is required for recurring transfers',
         });
       } else if (data.to_account_id === data.account_id) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['to_account_id'],
           message: 'Source and destination accounts must be different',
         });
@@ -374,7 +391,10 @@ export const updateCategorizationRuleSchema = createCategorizationRuleSchema.par
 
 export const uploadReceiptSchema = z.object({
   filename: z.string().trim().min(1).max(180),
-  data_base64: z.string().min(16, 'Receipt file content is required'),
+  data_base64: z
+    .string()
+    .min(16, 'Receipt file content is required')
+    .max(7_200_000, 'Receipt exceeds maximum 5 MB file size'),
 });
 
 export const upsertBudgetSchema = z.object({
@@ -401,8 +421,10 @@ export const csvMappingSchema = z.object({
 
 export const csvPreviewRequestSchema = z.object({
   account_id: z.string().min(1, 'Target account is required'),
-  headers: z.array(z.string()),
-  rows: z.array(z.array(z.string())),
+  headers: z.array(z.string().max(120)).max(64, 'Too many columns in import'),
+  rows: z
+    .array(z.array(z.string().max(1000)).max(64, 'Too many columns in row'))
+    .max(5000, 'Maximum 5,000 rows per import preview'),
   mapping: csvMappingSchema,
 });
 
@@ -417,10 +439,19 @@ export const csvCommitRowSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(32)).max(12).optional().default([]),
 });
 
+export const parseStatementFileSchema = z.object({
+  filename: z.string().trim().min(1, 'Filename is required').max(240),
+  data_base64: z
+    .string()
+    .min(4, 'File content is required')
+    .max(14_500_000, 'Statement file exceeds the 10 MB size limit'),
+  sheet_name: z.string().trim().max(120).optional(),
+});
+
 export const csvCommitRequestSchema = z.object({
   account_id: z.string().min(1, 'Target account is required'),
   filename: z.string().trim().min(1).max(200).default('import.csv'),
-  rows: z.array(csvCommitRowSchema),
+  rows: z.array(csvCommitRowSchema).max(5000, 'Maximum 5,000 rows per import batch'),
   skipped_count: z.number().int().min(0).default(0),
   error_count: z.number().int().min(0).default(0),
 });

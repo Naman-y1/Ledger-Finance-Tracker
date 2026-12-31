@@ -5,6 +5,8 @@ import type { DB } from '../db/database.js';
 import type { ReceiptAttachment } from '../../shared/types.js';
 
 export const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_RECEIPTS_PER_TRANSACTION = 10;
+export const MAX_USER_RECEIPT_STORAGE_BYTES = 100 * 1024 * 1024; // 100 MB per user
 
 export interface VerifiedFileType {
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
@@ -135,6 +137,22 @@ export async function saveTransactionReceipt(
     throw new Error(
       'Unsupported file format. Only valid JPEG, PNG, WebP images or PDF files are allowed.'
     );
+  }
+
+  const quotaRow = await db.queryOne<{ tx_count: number; total_bytes: number }>(
+    `SELECT
+       SUM(CASE WHEN transaction_id = ? THEN 1 ELSE 0 END) AS tx_count,
+       COALESCE(SUM(size_bytes), 0) AS total_bytes
+     FROM receipts
+     WHERE user_id = ?`,
+    [transactionId, userId]
+  );
+
+  if (Number(quotaRow?.tx_count ?? 0) >= MAX_RECEIPTS_PER_TRANSACTION) {
+    throw new Error(`Maximum ${MAX_RECEIPTS_PER_TRANSACTION} receipts per transaction reached`);
+  }
+  if (Number(quotaRow?.total_bytes ?? 0) + buffer.length > MAX_USER_RECEIPT_STORAGE_BYTES) {
+    throw new Error('User receipt storage quota (100 MB) exceeded');
   }
 
   const id = crypto.randomUUID();

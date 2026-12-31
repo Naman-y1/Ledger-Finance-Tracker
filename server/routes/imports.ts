@@ -1,15 +1,26 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import type { DB } from '../db/database.js';
-import { csvCommitRequestSchema, csvPreviewRequestSchema } from '../../shared/schemas.js';
+import {
+  csvCommitRequestSchema,
+  csvPreviewRequestSchema,
+  parseStatementFileSchema,
+} from '../../shared/schemas.js';
 import {
   commitCsvImport,
   listImportBatches,
   previewCsvImport,
   undoImportBatch,
 } from '../services/csvImport.js';
+import { parseStatementFile } from '../services/statementParser.js';
+import { sendRouteError } from '../services/errors.js';
 import { getAuthUserId } from '../middleware/auth.js';
 
-export function createImportsRouter(db: DB): Router {
+const noopMiddleware: RequestHandler = (_req, _res, next) => next();
+
+export function createImportsRouter(
+  db: DB,
+  heavyLimit: RequestHandler = noopMiddleware
+): Router {
   const router = Router();
 
   router.get('/batches', async (req, res) => {
@@ -17,7 +28,25 @@ export function createImportsRouter(db: DB): Router {
     res.json({ items: await listImportBatches(db, userId) });
   });
 
-  router.post('/preview', async (req, res) => {
+  router.post('/parse-file', heavyLimit, async (req, res) => {
+    getAuthUserId(req);
+    const parsed = parseStatementFileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Invalid file upload request',
+      });
+      return;
+    }
+
+    try {
+      const result = await parseStatementFile(parsed.data);
+      res.json(result);
+    } catch (err) {
+      sendRouteError(res, err, 'Could not parse uploaded statement file');
+    }
+  });
+
+  router.post('/preview', heavyLimit, async (req, res) => {
     const userId = getAuthUserId(req);
     const parsed = csvPreviewRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -51,7 +80,7 @@ export function createImportsRouter(db: DB): Router {
       const preview = await previewCsvImport(db, userId, account_id, headers, rows, mapping);
       res.json(preview);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Preview failed' });
+      sendRouteError(res, err, 'Preview failed');
     }
   });
 
@@ -70,8 +99,7 @@ export function createImportsRouter(db: DB): Router {
       const result = await commitCsvImport(db, userId, parsed.data);
       res.status(201).json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Import failed';
-      res.status(msg.includes('not found') ? 404 : 400).json({ error: msg });
+      sendRouteError(res, err, 'Import failed');
     }
   });
 
@@ -82,7 +110,7 @@ export function createImportsRouter(db: DB): Router {
       const result = await undoImportBatch(db, userId, batchId);
       res.json({ undone: true, deleted_transactions: result.deletedTransactions });
     } catch (err) {
-      res.status(404).json({ error: err instanceof Error ? err.message : 'Batch not found' });
+      sendRouteError(res, err, 'Batch not found', 404);
     }
   });
 

@@ -50,11 +50,20 @@ export function createAuthRouter(
 
   const signupLimit = createAuthRateLimitMiddleware(limiter, 'signup', rateLimits.signup, false);
   const loginLimit = createAuthRateLimitMiddleware(limiter, 'login', rateLimits.login, true);
+  const twofaLimit = createAuthRateLimitMiddleware(limiter, 'twofaVerify', rateLimits.twofaVerify, {
+    includeChallengeKey: true,
+  });
   const resetLimit = createAuthRateLimitMiddleware(
     limiter,
     'resetPassword',
     rateLimits.resetPassword,
     true
+  );
+  const sensitiveAuthLimit = createAuthRateLimitMiddleware(
+    limiter,
+    'sensitiveAuth',
+    rateLimits.sensitiveAuth,
+    { includeUserIdKey: true }
   );
 
   router.get('/me', async (req, res) => {
@@ -128,7 +137,7 @@ export function createAuthRouter(
     }
   });
 
-  router.post('/login/2fa', loginLimit, async (req, res) => {
+  router.post('/login/2fa', twofaLimit, async (req, res) => {
     const parsed = verify2faLoginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -193,7 +202,7 @@ export function createAuthRouter(
     }
   });
 
-  router.post('/change-password', requireAuth(db), async (req, res) => {
+  router.post('/change-password', requireAuth(db), sensitiveAuthLimit, async (req, res) => {
     const parsed = changePasswordSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -217,7 +226,7 @@ export function createAuthRouter(
     }
   });
 
-  router.post('/recovery-codes/regenerate', requireAuth(db), async (req, res) => {
+  router.post('/recovery-codes/regenerate', requireAuth(db), sensitiveAuthLimit, async (req, res) => {
     const parsed = passwordConfirmSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -263,13 +272,13 @@ export function createAuthRouter(
   });
 
   // Optional TOTP 2FA setup / verify / disable
-  router.post('/2fa/setup', requireAuth(db), async (req, res) => {
+  router.post('/2fa/setup', requireAuth(db), sensitiveAuthLimit, async (req, res) => {
     const userId = getAuthUserId(req);
     const setup = await startTotpSetup(db, userId);
     res.json(setup);
   });
 
-  router.post('/2fa/verify', requireAuth(db), async (req, res) => {
+  router.post('/2fa/verify', requireAuth(db), sensitiveAuthLimit, async (req, res) => {
     const parsed = totpVerifySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid 6-digit code' });
@@ -277,8 +286,9 @@ export function createAuthRouter(
     }
     try {
       const userId = getAuthUserId(req);
-      const user = await confirmTotpSetup(db, userId, parsed.data.code, extractRequestMeta(req));
-      res.json({ user });
+      const result = await confirmTotpSetup(db, userId, parsed.data.code, extractRequestMeta(req));
+      setSessionCookie(req, res, result.token);
+      res.json({ user: result.user });
     } catch (err) {
       if (err instanceof AuthError) {
         res.status(err.status).json({ error: err.message });
@@ -288,7 +298,7 @@ export function createAuthRouter(
     }
   });
 
-  router.post('/2fa/disable', requireAuth(db), async (req, res) => {
+  router.post('/2fa/disable', requireAuth(db), sensitiveAuthLimit, async (req, res) => {
     const parsed = totpDisableSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid 2FA disable data' });
@@ -296,8 +306,9 @@ export function createAuthRouter(
     }
     try {
       const userId = getAuthUserId(req);
-      const user = await disableTotp(db, userId, parsed.data, extractRequestMeta(req));
-      res.json({ user });
+      const result = await disableTotp(db, userId, parsed.data, extractRequestMeta(req));
+      setSessionCookie(req, res, result.token);
+      res.json({ user: result.user });
     } catch (err) {
       if (err instanceof AuthError) {
         res.status(err.status).json({ error: err.message });
@@ -338,8 +349,8 @@ export function createAuthRouter(
     }
   };
 
-  router.delete('/account', requireAuth(db), handleDeleteAccount);
-  router.post('/delete-account', requireAuth(db), handleDeleteAccount);
+  router.delete('/account', requireAuth(db), sensitiveAuthLimit, handleDeleteAccount);
+  router.post('/delete-account', requireAuth(db), sensitiveAuthLimit, handleDeleteAccount);
 
   return router;
 }

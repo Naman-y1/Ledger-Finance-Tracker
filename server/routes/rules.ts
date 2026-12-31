@@ -2,9 +2,11 @@ import { Router } from 'express';
 import type { DB } from '../db/database.js';
 import {
   createCategorizationRuleSchema,
+  evaluateRuleSchema,
   updateCategorizationRuleSchema,
 } from '../../shared/schemas.js';
 import { getAuthUserId } from '../middleware/auth.js';
+import { sendRouteError } from '../services/errors.js';
 import {
   createCategorizationRule,
   evaluateRulesAgainstEntry,
@@ -21,11 +23,13 @@ export function createRulesRouter(db: DB): Router {
 
   router.post('/evaluate', async (req, res) => {
     const userId = getAuthUserId(req);
-    const merchant = String(req.body?.merchant ?? '');
-    const note = String(req.body?.note ?? '');
-    const type = req.body?.type === 'income' ? 'income' : 'expense';
+    const parsed = evaluateRuleSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid evaluation payload' });
+      return;
+    }
     const rules = await listCategorizationRules(db, userId);
-    const match = evaluateRulesAgainstEntry(rules, { merchant, note, type });
+    const match = evaluateRulesAgainstEntry(rules, parsed.data);
     res.json({ match });
   });
 
@@ -41,8 +45,7 @@ export function createRulesRouter(db: DB): Router {
       const created = await createCategorizationRule(db, userId, parsed.data);
       res.status(201).json(created);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to create rule';
-      res.status(msg.includes('not found') ? 404 : 400).json({ error: msg });
+      sendRouteError(res, err, 'Failed to create rule');
     }
   });
 

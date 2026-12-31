@@ -60,9 +60,12 @@ export async function writeBackupFile(db: DB, outPath?: string): Promise<string>
     ? path.resolve(outPath)
     : path.resolve(process.cwd(), 'backups', `ledger-backup-${stamp}.json`);
 
-  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 });
   const snapshot = await exportFullDatabaseSnapshot(db);
-  fs.writeFileSync(targetPath, JSON.stringify(snapshot, null, 2), 'utf8');
+  fs.writeFileSync(targetPath, JSON.stringify(snapshot, null, 2), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
   return targetPath;
 }
 

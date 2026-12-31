@@ -61,6 +61,15 @@ export function ImportPage() {
 
   const [step, setStep] = useState<Step>(1);
   const [filename, setFilename] = useState('');
+  const [fileType, setFileType] = useState<'csv' | 'xls' | 'xlsx' | 'pdf' | null>(null);
+  const [parsingFile, setParsingFile] = useState(false);
+  const [sheetNames, setSheetNames] = useState<string[]>([]);
+  const [activeSheet, setActiveSheet] = useState('');
+  const [pageCount, setPageCount] = useState<number | null>(null);
+  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
+  const [rawPdfLines, setRawPdfLines] = useState<string[]>([]);
+  const [showRawPdf, setShowRawPdf] = useState(false);
+  const [rawUploadBase64, setRawUploadBase64] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ParsedCsvFile | null>(null);
   const [accountId, setAccountId] = useState('');
   const [mapping, setMapping] = useState<CsvColumnMapping>({
@@ -106,6 +115,14 @@ export function ImportPage() {
       return;
     }
     setFilename(name);
+    setFileType('csv');
+    setSheetNames([]);
+    setActiveSheet('');
+    setPageCount(null);
+    setParseWarnings([]);
+    setRawPdfLines([]);
+    setShowRawPdf(false);
+    setRawUploadBase64(null);
     setParsed(result);
     setMapping(autoDetectMapping(result.headers));
     setCommitResult(null);
@@ -114,18 +131,87 @@ export function ImportPage() {
     toast.success(`Loaded ${result.rows.length} rows from ${name}`);
   };
 
+  const parseUploadedBinaryStatement = async (
+    name: string,
+    base64: string,
+    requestedSheet?: string
+  ) => {
+    setParsingFile(true);
+    try {
+      const res = await api.parseStatementFile({
+        filename: name,
+        data_base64: base64,
+        sheet_name: requestedSheet,
+      });
+      setFilename(name);
+      setFileType(res.file_type);
+      setSheetNames(res.sheet_names ?? []);
+      setActiveSheet(res.active_sheet ?? '');
+      setPageCount(res.page_count ?? null);
+      setParseWarnings(res.warnings ?? []);
+      setRawPdfLines(res.raw_sample_lines ?? []);
+      setShowRawPdf(false);
+      setRawUploadBase64(base64);
+      setParsed({ headers: res.headers, rows: res.rows });
+      setMapping(autoDetectMapping(res.headers));
+      setCommitResult(null);
+      setReviewRows([]);
+      setStep(1);
+      toast.success(
+        `Extracted ${res.rows.length} rows from ${name} (${res.file_type.toUpperCase()})`
+      );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Failed to parse statement file');
+    } finally {
+      setParsingFile(false);
+    }
+  };
+
   const handleFileSelected = (file: File | null | undefined) => {
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.csv') && file.type !== 'text/csv') {
-      toast.error('Please select a .csv file');
+    const lower = file.name.toLowerCase();
+    const isCsv = lower.endsWith('.csv') || file.type === 'text/csv';
+    const isExcel =
+      lower.endsWith('.xls') ||
+      lower.endsWith('.xlsx') ||
+      file.type === 'application/vnd.ms-excel' ||
+      file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+
+    if (!isCsv && !isExcel && !isPdf) {
+      toast.error('Please select a .csv, .xls, .xlsx, or .pdf statement file');
       return;
     }
+
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('Statement file must be 10 MB or smaller');
+      return;
+    }
+
+    if (isCsv) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        loadCsvContent(file.name, String(reader.result ?? ''));
+      };
+      reader.onerror = () => toast.error('Failed to read CSV file');
+      reader.readAsText(file);
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
-      loadCsvContent(file.name, String(reader.result ?? ''));
+      const resultStr = String(reader.result ?? '');
+      const commaIdx = resultStr.indexOf(',');
+      const base64 = commaIdx >= 0 ? resultStr.slice(commaIdx + 1) : resultStr;
+      void parseUploadedBinaryStatement(file.name, base64);
     };
-    reader.onerror = () => toast.error('Failed to read CSV file');
-    reader.readAsText(file);
+    reader.onerror = () => toast.error('Failed to read statement file');
+    reader.readAsDataURL(file);
+  };
+
+  const handleSheetChange = (nextSheet: string) => {
+    if (!rawUploadBase64 || !filename || nextSheet === activeSheet) return;
+    void parseUploadedBinaryStatement(filename, rawUploadBase64, nextSheet);
   };
 
   const handleLoadSample = () => {
@@ -290,6 +376,14 @@ export function ImportPage() {
   const resetWizard = () => {
     setParsed(null);
     setFilename('');
+    setFileType(null);
+    setSheetNames([]);
+    setActiveSheet('');
+    setPageCount(null);
+    setParseWarnings([]);
+    setRawPdfLines([]);
+    setShowRawPdf(false);
+    setRawUploadBase64(null);
     setReviewRows([]);
     setCommitResult(null);
     setStep(1);
@@ -305,10 +399,10 @@ export function ImportPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-            Import CSV
+            Import statements
           </h1>
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            Upload bank statements, map columns, catch duplicates, and undo batches safely
+            Upload CSV, Excel (.xls, .xlsx), or PDF statements, map columns, catch duplicates, and undo batches safely
           </p>
         </div>
 
@@ -425,7 +519,7 @@ export function ImportPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <label className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
-                CSV file
+                Statement file (.csv, .xls, .xlsx, .pdf)
               </label>
               <div
                 onDragOver={(e) => {
@@ -445,29 +539,91 @@ export function ImportPage() {
                 }`}
               >
                 <Upload className="h-6 w-6 text-[var(--text-muted)]" strokeWidth={1.5} />
-                <p className="mt-2.5 text-sm font-medium text-[var(--text-primary)]">
-                  {filename ? filename : 'Drop a .csv statement here'}
-                </p>
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    {parsingFile
+                      ? 'Extracting statement rows...'
+                      : filename
+                        ? filename
+                        : 'Drop a .csv, .xls, .xlsx, or .pdf statement here'}
+                  </p>
+                  {fileType && !parsingFile && (
+                    <span className="font-mono-num rounded bg-[var(--surface)] border border-[var(--border-strong)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--text-secondary)]">
+                      {fileType}
+                      {fileType === 'pdf' && pageCount ? ` · ${pageCount}p` : ''}
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
                   {parsed
                     ? `${parsed.rows.length} rows and ${parsed.headers.length} columns detected`
-                    : 'Supports single Amount or split Debit/Credit columns'}
+                    : 'Supports CSV, Excel (.xls / .xlsx), and text-based PDF bank statements (max 10 MB)'}
                 </p>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".csv,text/csv"
+                  accept=".csv,.xls,.xlsx,.pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
                   onChange={(e) => handleFileSelected(e.target.files?.[0])}
                   className="hidden"
                 />
                 <button
                   type="button"
+                  disabled={parsingFile}
                   onClick={() => fileInputRef.current?.click()}
-                  className="mt-4 inline-flex h-8 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  className="mt-4 inline-flex h-8 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
                 >
-                  {parsed ? 'Choose different file' : 'Browse CSV file'}
+                  {parsingFile
+                    ? 'Parsing file...'
+                    : parsed
+                      ? 'Choose different file'
+                      : 'Browse statement file'}
                 </button>
               </div>
+
+              {sheetNames.length > 1 && (
+                <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    Excel worksheet
+                  </span>
+                  <select
+                    value={activeSheet}
+                    disabled={parsingFile}
+                    onChange={(e) => handleSheetChange(e.target.value)}
+                    className="h-7 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-xs text-[var(--text-primary)]"
+                  >
+                    {sheetNames.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {parseWarnings.length > 0 && (
+                <div className="mt-3 rounded-lg border border-[var(--warning)]/35 bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning)] space-y-1">
+                  {parseWarnings.map((w, i) => (
+                    <p key={i}>{w}</p>
+                  ))}
+                </div>
+              )}
+
+              {fileType === 'pdf' && rawPdfLines.length > 0 && (
+                <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setShowRawPdf((v) => !v)}
+                    className="font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    {showRawPdf ? 'Hide raw PDF text (Page 1)' : 'Inspect raw PDF text (Page 1)'}
+                  </button>
+                  {showRawPdf && (
+                    <pre className="font-mono-num mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-[11px] leading-relaxed text-[var(--text-muted)]">
+                      {rawPdfLines.join('\n')}
+                    </pre>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="lg:col-span-5 space-y-4">

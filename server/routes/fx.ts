@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { DB } from '../db/database.js';
 import { upsertFxRateSchema } from '../../shared/schemas.js';
 import { deleteFxRate, listFxRates, upsertFxRate } from '../services/fx.js';
+import { sendRouteError } from '../services/errors.js';
 import { getAuthUserId } from '../middleware/auth.js';
 
 export function createFxRouter(db: DB): Router {
@@ -27,7 +28,7 @@ export function createFxRouter(db: DB): Router {
       const saved = await upsertFxRate(db, userId, parsed.data);
       res.json(saved);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to save FX rate' });
+      sendRouteError(res, err, 'Failed to save FX rate');
     }
   });
 

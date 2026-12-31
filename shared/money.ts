@@ -113,8 +113,8 @@ export function parseMoneyToMinor(raw: string | number | null | undefined): Pars
   // Strip currency symbols / letters / non-breaking spaces
   str = str.replace(/[\u00A0\s]/g, '');
   str = str.replace(/^(USD|EUR|GBP|INR|NPR|CAD|AUD|JPY|RS\.?|रु\.?)/i, '');
-  str = str.replace(/(USD|EUR|GBP|INR|NPR|CAD|AUD|JPY|CR|DR)$/i, (match) => {
-    if (match.toUpperCase() === 'DR') isNegative = true;
+  str = str.replace(/(USD|EUR|GBP|INR|NPR|CAD|AUD|JPY|CR\.?|DR\.?)$/i, (match) => {
+    if (match.toUpperCase().startsWith('DR')) isNegative = true;
     return '';
   });
   str = str.replace(/[$€£₹¥]/g, '');
@@ -153,11 +153,21 @@ export function parseMoneyToMinor(raw: string | number | null | undefined): Pars
     }
   } else if (hasComma && !hasDot) {
     const parts = str.split(',');
+    const isStandardThousands = parts.every((p, idx) =>
+      idx === 0 ? p.length >= 1 && p.length <= 3 : p.length === 3
+    );
+    const isSouthAsianThousands =
+      parts.length >= 3 &&
+      parts[parts.length - 1].length === 3 &&
+      parts.slice(1, -1).every((p) => p.length === 2) &&
+      parts[0].length >= 1 &&
+      parts[0].length <= 2;
+
     if (parts.length === 2 && parts[1].length >= 1 && parts[1].length <= 2) {
       // Single comma with 1-2 decimals e.g. "45,50"
       normalized = `${parts[0]}.${parts[1]}`;
-    } else if (parts.every((p, idx) => (idx === 0 ? p.length >= 1 && p.length <= 3 : p.length === 3))) {
-      // Thousands grouping e.g. "1,200" or "1,200,000"
+    } else if (isStandardThousands || isSouthAsianThousands) {
+      // Thousands grouping e.g. "1,200", "1,200,000", or South Asian "1,25,000"
       normalized = parts.join('');
     } else {
       return null;

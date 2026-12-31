@@ -31,11 +31,8 @@ export function parseDeviceLabel(ua: string): string {
 }
 
 export function extractRequestMeta(req: Request): RequestClientMeta {
-  const forwarded = req.headers['x-forwarded-for'];
-  const rawIp =
-    typeof forwarded === 'string' && forwarded.trim()
-      ? forwarded.split(',')[0].trim()
-      : req.ip || req.socket.remoteAddress || '127.0.0.1';
+  // Use Express-computed req.ip so X-Forwarded-For is honored ONLY when TRUST_PROXY is enabled
+  const rawIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
   const ipAddress = rawIp.replace(/^::ffff:/, '').slice(0, 64);
   const userAgent = String(req.headers['user-agent'] ?? '').slice(0, 255);
   return {
