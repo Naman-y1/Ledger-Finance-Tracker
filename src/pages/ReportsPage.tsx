@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   BarChart3,
   Download,
+  Landmark,
   Store,
   TrendingUp,
 } from 'lucide-react';
@@ -19,8 +20,14 @@ import {
   YAxis,
 } from 'recharts';
 import type { ReportsResponse } from '@shared/types';
-import { formatMonthLabel, getCurrentMonth, getMonthBounds } from '@shared/dates';
-import { formatMinor } from '@shared/money';
+import { formatMonthLabel, getMonthBounds } from '@shared/dates';
+import {
+  adMonthToBsMonth,
+  bsMonthToAdMonth,
+  formatBsMonthLabel,
+  getBsMonthBounds,
+  isValidBsMonthString,
+} from '@shared/bsCalendar';
 import { api } from '../lib/api';
 import { useTheme } from '../lib/theme';
 import { useLedger } from '../lib/ledgerContext';
@@ -31,19 +38,40 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { SkeletonBox, TableSkeleton } from '../components/ui/Skeleton';
 
 export function ReportsPage() {
-  const [month, setMonth] = useState(getCurrentMonth);
+  const {
+    revision,
+    currency: workspaceCurrency,
+    calendarSystem,
+    currentPeriodMonth,
+    formatMoney,
+  } = useLedger();
+
+  const [month, setMonth] = useState(currentPeriodMonth);
+  const [netWorthMonths, setNetWorthMonths] = useState<6 | 12 | 24>(12);
   const [data, setData] = useState<ReportsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const { theme } = useTheme();
-  const { revision, currency: workspaceCurrency } = useLedger();
   const toast = useToast();
   const navigate = useNavigate();
 
   useEffect(() => {
+    setMonth((prev) => {
+      if (calendarSystem === 'bs') {
+        return isValidBsMonthString(prev) ? prev : adMonthToBsMonth(prev);
+      }
+      return isValidBsMonthString(prev) ? bsMonthToAdMonth(prev) : prev;
+    });
+  }, [calendarSystem]);
+
+  useEffect(() => {
+    const validForCal =
+      calendarSystem === 'bs' ? isValidBsMonthString(month) : !isValidBsMonthString(month);
+    if (!validForCal) return;
+
     let active = true;
     setLoading(true);
     api
-      .getReports(month)
+      .getReports(month, calendarSystem, netWorthMonths)
       .then((res) => {
         if (active) setData(res);
       })
@@ -56,7 +84,7 @@ export function ReportsPage() {
     return () => {
       active = false;
     };
-  }, [month, revision]);
+  }, [month, calendarSystem, netWorthMonths, revision]);
 
   const currency = data?.currency ?? workspaceCurrency;
   const isDark = theme === 'dark';
@@ -67,15 +95,32 @@ export function ReportsPage() {
     income: isDark ? '#34d399' : '#15803d',
     expense: isDark ? '#f87171' : '#dc2626',
     line: isDark ? '#e4e4e7' : '#18181b',
+    assets: isDark ? '#60a5fa' : '#1d4ed8',
     zeroLine: isDark ? 'rgba(244,244,245,0.2)' : 'rgba(24,24,27,0.2)',
   };
+
+  const isBsMonth = calendarSystem === 'bs' && isValidBsMonthString(month);
+  const periodLabel = isBsMonth ? formatBsMonthLabel(month) : formatMonthLabel(month);
+  const formatPeriodShort = (m: string) =>
+    calendarSystem === 'bs' && isValidBsMonthString(m)
+      ? formatBsMonthLabel(m, true)
+      : formatMonthLabel(m, true);
 
   const hasSixMonthActivity = Boolean(
     data?.six_month_series.some((s) => s.income_minor > 0 || s.expense_minor > 0)
   );
+  const hasNetWorthHistory = Boolean(
+    data?.net_worth_series.some(
+      (n) => n.assets_minor !== 0 || n.liabilities_minor !== 0 || n.net_worth_minor !== 0
+    )
+  );
+  const latestNw =
+    data && data.net_worth_series.length > 0
+      ? data.net_worth_series[data.net_worth_series.length - 1]
+      : null;
 
   const handleCategoryDrilldown = (categoryId: string | null) => {
-    const { start, end } = getMonthBounds(month);
+    const { start, end } = isBsMonth ? getBsMonthBounds(month) : getMonthBounds(month);
     const params = new URLSearchParams({
       type: 'expense',
       from: start,
@@ -92,7 +137,7 @@ export function ReportsPage() {
     } else {
       exportReportJson(data);
     }
-    toast.success(`Exported ${formatMonthLabel(month)} report as ${format.toUpperCase()}`);
+    toast.success(`Exported ${periodLabel} report as ${format.toUpperCase()}`);
   };
 
   return (
@@ -104,7 +149,7 @@ export function ReportsPage() {
             Reports
           </h1>
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            Six-month cash flow trends, top merchants, and month-over-month category deltas
+            Cash flow trends, net worth over time, top merchants, and category deltas
           </p>
         </div>
 
@@ -131,6 +176,172 @@ export function ReportsPage() {
         </div>
       </div>
 
+      {/* Net Worth Over Time Chart (Assets minus Liabilities over 6 / 12 / 24 months) */}
+      <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6 shadow-[var(--shadow-sm)] space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Net worth history ({netWorthMonths} months)
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Assets minus liabilities converted via dated FX snapshots into {currency}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-3 text-xs text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: chartColors.line }} />
+                <span>Net worth</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: chartColors.income }} />
+                <span>Assets</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: chartColors.expense }} />
+                <span>Liabilities</span>
+              </span>
+            </div>
+
+            <div className="inline-flex rounded-lg border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-0.5 text-xs">
+              {([6, 12, 24] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setNetWorthMonths(n)}
+                  className={`rounded-md px-2.5 py-1 font-mono-num font-medium transition-colors ${
+                    netWorthMonths === n
+                      ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {n}M
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {latestNw && hasNetWorthHistory && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+            <div>
+              <span className="text-[var(--text-muted)]">Assets</span>
+              <p className="font-mono-num mt-0.5 text-base font-semibold text-[var(--positive)]">
+                {formatMoney(latestNw.assets_minor, currency)}
+              </p>
+            </div>
+            <div>
+              <span className="text-[var(--text-muted)]">Liabilities</span>
+              <p className="font-mono-num mt-0.5 text-base font-semibold text-[var(--danger)]">
+                {formatMoney(latestNw.liabilities_minor, currency)}
+              </p>
+            </div>
+            <div>
+              <span className="text-[var(--text-muted)]">Net worth ({latestNw.label})</span>
+              <p className="font-mono-num mt-0.5 text-base font-semibold text-[var(--text-primary)]">
+                {formatMoney(latestNw.net_worth_minor, currency)}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {loading && !data ? (
+          <SkeletonBox className="h-[260px] w-full" />
+        ) : data && hasNetWorthHistory ? (
+          <div className="h-[260px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={data.net_worth_series}
+                margin={{ top: 8, right: 16, left: 4, bottom: 0 }}
+              >
+                <CartesianGrid
+                  stroke={chartColors.grid}
+                  strokeDasharray="3 3"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: chartColors.axis, fontSize: 11 }}
+                  axisLine={{ stroke: chartColors.grid }}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fill: chartColors.axis, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={68}
+                  tickFormatter={(val: number) =>
+                    formatMoney(val, currency, { compact: true })
+                  }
+                />
+                <ReferenceLine y={0} stroke={chartColors.zeroLine} strokeDasharray="4 4" />
+                <Tooltip
+                  content={({ active, payload, label }) => {
+                    if (!active || !payload?.length) return null;
+                    const pt = payload[0].payload as ReportsResponse['net_worth_series'][number];
+                    return (
+                      <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2.5 text-xs shadow-[var(--shadow-modal)] space-y-1">
+                        <p className="font-medium text-[var(--text-primary)]">{label}</p>
+                        <p className="font-mono-num flex items-center justify-between gap-4">
+                          <span className="text-[var(--text-secondary)]">Assets</span>
+                          <span className="text-[var(--positive)] font-medium">
+                            {formatMoney(pt.assets_minor, currency)}
+                          </span>
+                        </p>
+                        <p className="font-mono-num flex items-center justify-between gap-4">
+                          <span className="text-[var(--text-secondary)]">Liabilities</span>
+                          <span className="text-[var(--danger)] font-medium">
+                            {formatMoney(pt.liabilities_minor, currency)}
+                          </span>
+                        </p>
+                        <p className="font-mono-num flex items-center justify-between gap-4 pt-1 border-t border-[var(--border)]">
+                          <span className="text-[var(--text-secondary)]">Net worth</span>
+                          <span className="text-[var(--text-primary)] font-semibold">
+                            {formatMoney(pt.net_worth_minor, currency)}
+                          </span>
+                        </p>
+                      </div>
+                    );
+                  }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="assets_minor"
+                  stroke={chartColors.income}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  dot={false}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="liabilities_minor"
+                  stroke={chartColors.expense}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  dot={false}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="net_worth_minor"
+                  stroke={chartColors.line}
+                  strokeWidth={2.25}
+                  dot={{ r: 3, fill: chartColors.line, strokeWidth: 0 }}
+                  activeDot={{ r: 5, fill: chartColors.income, strokeWidth: 0 }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <EmptyState
+            compact
+            icon={Landmark}
+            title="No balance history yet"
+            description="Add accounts and transactions to plot Assets, Liabilities, and Net Worth over time."
+          />
+        )}
+      </section>
+
       {/* Primary chart: 6-Month Income vs Expense Grouped Bar Chart */}
       <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6 shadow-[var(--shadow-sm)]">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -139,7 +350,7 @@ export function ReportsPage() {
               Income vs expense (6 months)
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Transfers excluded from both series
+              Transfers and owed shared shares excluded from both series
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs text-[var(--text-secondary)]">
@@ -185,9 +396,9 @@ export function ReportsPage() {
                   tick={{ fill: chartColors.axis, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
                   axisLine={false}
                   tickLine={false}
-                  width={62}
+                  width={68}
                   tickFormatter={(val: number) =>
-                    formatMinor(val, currency, { compact: true })
+                    formatMoney(val, currency, { compact: true })
                   }
                 />
                 <Tooltip
@@ -202,19 +413,19 @@ export function ReportsPage() {
                         <p className="font-mono-num flex items-center justify-between gap-4">
                           <span className="text-[var(--text-secondary)]">Income</span>
                           <span className="text-[var(--positive)] font-medium">
-                            {formatMinor(row.income_minor, currency)}
+                            {formatMoney(row.income_minor, currency)}
                           </span>
                         </p>
                         <p className="font-mono-num flex items-center justify-between gap-4">
                           <span className="text-[var(--text-secondary)]">Expense</span>
                           <span className="text-[var(--danger)] font-medium">
-                            {formatMinor(row.expense_minor, currency)}
+                            {formatMoney(row.expense_minor, currency)}
                           </span>
                         </p>
                         <p className="font-mono-num flex items-center justify-between gap-4 pt-1 border-t border-[var(--border)]">
                           <span className="text-[var(--text-secondary)]">Net</span>
                           <span className="text-[var(--text-primary)] font-medium">
-                            {formatMinor(row.net_cash_flow_minor, currency, { showPlus: true })}
+                            {formatMoney(row.net_cash_flow_minor, currency, { showPlus: true })}
                           </span>
                         </p>
                       </div>
@@ -285,9 +496,9 @@ export function ReportsPage() {
                     tick={{ fill: chartColors.axis, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
                     axisLine={false}
                     tickLine={false}
-                    width={62}
+                    width={68}
                     tickFormatter={(val: number) =>
-                      formatMinor(val, currency, { compact: true })
+                      formatMoney(val, currency, { compact: true })
                     }
                   />
                   <ReferenceLine y={0} stroke={chartColors.zeroLine} strokeDasharray="4 4" />
@@ -306,7 +517,7 @@ export function ReportsPage() {
                                 : 'text-[var(--danger)]'
                             }`}
                           >
-                            {formatMinor(row.net_cash_flow_minor, currency, {
+                            {formatMoney(row.net_cash_flow_minor, currency, {
                               showPlus: true,
                             })}
                           </p>
@@ -341,9 +552,7 @@ export function ReportsPage() {
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               Top 5 merchants by spend
             </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              {formatMonthLabel(month)}
-            </p>
+            <p className="text-xs text-[var(--text-muted)]">{periodLabel}</p>
           </div>
 
           {loading && !data ? (
@@ -369,7 +578,7 @@ export function ReportsPage() {
                       </span>
                     </div>
                     <span className="font-mono-num text-sm font-medium text-[var(--text-primary)] shrink-0">
-                      {formatMinor(m.amount_minor, currency)}
+                      {formatMoney(m.amount_minor, currency)}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 pl-6">
@@ -392,7 +601,7 @@ export function ReportsPage() {
                 compact
                 icon={Store}
                 title="No merchant spend recorded"
-                description={`No expense entries found in ${formatMonthLabel(month)}.`}
+                description={`No expense entries found in ${periodLabel}.`}
               />
             </div>
           )}
@@ -406,8 +615,8 @@ export function ReportsPage() {
             Category breakdown
           </h2>
           <p className="text-xs text-[var(--text-muted)]">
-            {formatMonthLabel(month)} compared with{' '}
-            {data ? formatMonthLabel(data.previous_month) : 'previous month'}
+            {periodLabel} compared with{' '}
+            {data ? formatPeriodShort(data.previous_month) : 'previous period'}
           </p>
         </div>
 
@@ -419,11 +628,9 @@ export function ReportsPage() {
               <thead>
                 <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-xs font-medium text-[var(--text-secondary)]">
                   <th className="px-5 py-3">Category</th>
+                  <th className="px-5 py-3 text-right">{formatPeriodShort(data.month)}</th>
                   <th className="px-5 py-3 text-right">
-                    {formatMonthLabel(data.month, true)}
-                  </th>
-                  <th className="px-5 py-3 text-right">
-                    {formatMonthLabel(data.previous_month, true)}
+                    {formatPeriodShort(data.previous_month)}
                   </th>
                   <th className="px-5 py-3 text-right">Delta</th>
                   <th className="px-5 py-3 text-right">Change</th>
@@ -455,15 +662,15 @@ export function ReportsPage() {
                         </div>
                       </td>
                       <td className="px-5 py-3 text-right font-mono-num font-medium text-[var(--text-primary)]">
-                        {formatMinor(row.this_month_minor, currency)}
+                        {formatMoney(row.this_month_minor, currency)}
                       </td>
                       <td className="px-5 py-3 text-right font-mono-num text-[var(--text-secondary)]">
-                        {formatMinor(row.last_month_minor, currency)}
+                        {formatMoney(row.last_month_minor, currency)}
                       </td>
                       <td
                         className={`px-5 py-3 text-right font-mono-num font-medium ${deltaTone}`}
                       >
-                        {formatMinor(row.delta_minor, currency, { showPlus: true })}
+                        {formatMoney(row.delta_minor, currency, { showPlus: true })}
                       </td>
                       <td
                         className={`px-5 py-3 text-right font-mono-num text-xs font-medium ${deltaTone}`}

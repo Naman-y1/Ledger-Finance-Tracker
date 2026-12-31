@@ -79,9 +79,34 @@ export const supportedCurrencySchema = z.enum([
 ]);
 
 export const updateSettingsSchema = z.object({
-  currency: supportedCurrencySchema,
+  currency: supportedCurrencySchema.optional(),
   applyToAccounts: z.boolean().optional().default(true),
+  calendar_system: z.enum(['ad', 'bs']).optional(),
+  number_format: z.enum(['standard', 'south_asian']).optional(),
 });
+
+export const verify2faLoginSchema = z.object({
+  challenge_token: z.string().min(10, 'Challenge token is required'),
+  code: z.string().trim().min(4, 'Verification or recovery code is required').max(64),
+});
+
+export const totpVerifySchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit authenticator code'),
+});
+
+export const totpDisableSchema = z.object({
+  password: z.string().min(1, 'Password is required').max(128),
+  code: z.string().trim().min(6, 'Enter a 6-digit authenticator code or recovery code').max(64),
+});
+
+export const transactionSplitInputSchema = z.object({
+  category_id: z.string().nullable().optional(),
+  amount_minor: positiveMinorSchema,
+  note: z.string().trim().max(240).optional().default(''),
+});
+
+export const reconciliationStatusSchema = z.enum(['uncleared', 'cleared', 'reconciled']);
+export const reimbursementStatusSchema = z.enum(['none', 'owed', 'settled']);
 
 export const createAccountSchema = z.object({
   name: z.string().trim().min(1, 'Account name is required').max(80, 'Account name is too long'),
@@ -131,6 +156,12 @@ export const createTransactionSchema = z
     merchant: z.string().trim().max(120).default(''),
     note: z.string().trim().max(500).default(''),
     is_refund: z.boolean().optional().default(false),
+    reconciliation_status: reconciliationStatusSchema.optional().default('uncleared'),
+    tags: z.array(z.string().trim().min(1).max(32)).max(12).optional().default([]),
+    reimbursement_status: reimbursementStatusSchema.optional().default('none'),
+    reimbursement_counterparty: z.string().trim().max(80).optional().default(''),
+    reimbursable_minor: z.number().int().min(0).optional().default(0),
+    splits: z.array(transactionSplitInputSchema).max(20).optional().default([]),
   })
   .superRefine((data, ctx) => {
     if (data.type === 'transfer') {
@@ -147,12 +178,36 @@ export const createTransactionSchema = z
           message: 'Source and destination accounts must be different',
         });
       }
+      if (data.splits.length > 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['splits'],
+          message: 'Transfers cannot have category splits',
+        });
+      }
     }
     if (data.is_refund && data.type !== 'expense') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['is_refund'],
         message: 'Only expense transactions can be marked as refunds',
+      });
+    }
+    if (data.splits.length > 0) {
+      const splitSum = data.splits.reduce((acc, s) => acc + s.amount_minor, 0);
+      if (splitSum !== data.amount_minor) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['splits'],
+          message: 'Split amounts must sum exactly to the transaction total',
+        });
+      }
+    }
+    if (data.reimbursable_minor > data.amount_minor) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['reimbursable_minor'],
+        message: 'Reimbursable amount cannot exceed total transaction amount',
       });
     }
   });
@@ -168,6 +223,12 @@ export const updateTransactionSchema = z
     merchant: z.string().trim().max(120).optional(),
     note: z.string().trim().max(500).optional(),
     is_refund: z.boolean().optional(),
+    reconciliation_status: reconciliationStatusSchema.optional(),
+    tags: z.array(z.string().trim().min(1).max(32)).max(12).optional(),
+    reimbursement_status: reimbursementStatusSchema.optional(),
+    reimbursement_counterparty: z.string().trim().max(80).optional(),
+    reimbursable_minor: z.number().int().min(0).optional(),
+    splits: z.array(transactionSplitInputSchema).max(20).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.type === 'transfer' && data.to_account_id && data.account_id) {
@@ -179,7 +240,142 @@ export const updateTransactionSchema = z
         });
       }
     }
+    if (data.splits && data.splits.length > 0 && data.amount_minor !== undefined) {
+      const splitSum = data.splits.reduce((acc, s) => acc + s.amount_minor, 0);
+      if (splitSum !== data.amount_minor) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['splits'],
+          message: 'Split amounts must sum exactly to the transaction total',
+        });
+      }
+    }
   });
+
+export const bulkUpdateTransactionsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1, 'Select at least one transaction').max(500),
+  action: z.enum(['categorize', 'add_tag', 'set_status', 'set_reimbursement', 'delete']),
+  category_id: z.string().nullable().optional(),
+  tag: z.string().trim().min(1).max(32).optional(),
+  reconciliation_status: reconciliationStatusSchema.optional(),
+  reimbursement_status: reimbursementStatusSchema.optional(),
+});
+
+export const reconcileFinishSchema = z.object({
+  account_id: z.string().min(1, 'Account is required'),
+  statement_date: dateStringSchema,
+  statement_balance_minor: safeMinorSchema,
+  transaction_ids: z.array(z.string().min(1)),
+});
+
+export const createRecurringRuleSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Rule name is required').max(100),
+    type: transactionTypeSchema,
+    account_id: z.string().min(1, 'Account is required'),
+    to_account_id: z.string().nullable().optional(),
+    category_id: z.string().nullable().optional(),
+    amount_minor: positiveMinorSchema,
+    merchant: z.string().trim().max(120).default(''),
+    note: z.string().trim().max(500).default(''),
+    frequency: z.enum(['daily', 'weekly', 'monthly']),
+    interval_count: z.number().int().min(1).max(12).default(1),
+    day_of_month: z.number().int().min(1).max(31).nullable().optional(),
+    is_last_day_of_month: z.boolean().optional().default(false),
+    day_of_week: z.number().int().min(0).max(6).nullable().optional(),
+    start_date: dateStringSchema,
+    end_date: dateStringSchema.nullable().optional(),
+    post_mode: z.enum(['auto', 'review']).default('review'),
+    is_active: z.boolean().optional().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.type === 'transfer') {
+      if (!data.to_account_id) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['to_account_id'],
+          message: 'Destination account is required for recurring transfers',
+        });
+      } else if (data.to_account_id === data.account_id) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['to_account_id'],
+          message: 'Source and destination accounts must be different',
+        });
+      }
+    }
+  });
+
+export const updateRecurringRuleSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  amount_minor: positiveMinorSchema.optional(),
+  merchant: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(500).optional(),
+  category_id: z.string().nullable().optional(),
+  post_mode: z.enum(['auto', 'review']).optional(),
+  is_active: z.boolean().optional(),
+  next_due_date: dateStringSchema.optional(),
+  end_date: dateStringSchema.nullable().optional(),
+});
+
+export const approvePendingRecurringSchema = z.object({
+  amount_minor: positiveMinorSchema.optional(),
+  date: dateStringSchema.optional(),
+  merchant: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(500).optional(),
+  category_id: z.string().nullable().optional(),
+});
+
+export const createGoalSchema = z.object({
+  name: z.string().trim().min(1, 'Goal name is required').max(100),
+  target_minor: positiveMinorSchema,
+  saved_minor: z.number().int().min(0).default(0),
+  deadline_date: dateStringSchema.nullable().optional(),
+  linked_account_id: z.string().nullable().optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#15803d'),
+  note: z.string().trim().max(300).default(''),
+});
+
+export const updateGoalSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  target_minor: positiveMinorSchema.optional(),
+  saved_minor: z.number().int().min(0).optional(),
+  deadline_date: dateStringSchema.nullable().optional(),
+  linked_account_id: z.string().nullable().optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  note: z.string().trim().max(300).optional(),
+  is_completed: z.boolean().optional(),
+});
+
+export const contributeGoalSchema = z.object({
+  delta_minor: safeMinorSchema.refine((v) => v !== 0, 'Contribution amount cannot be zero'),
+});
+
+export const upsertFxRateSchema = z.object({
+  from_currency: supportedCurrencySchema,
+  to_currency: supportedCurrencySchema,
+  rate_micros: z.number().int().positive('Exchange rate must be positive'),
+  effective_date: dateStringSchema,
+});
+
+export const createCategorizationRuleSchema = z.object({
+  name: z.string().trim().min(1, 'Rule name is required').max(80),
+  match_field: z.enum(['merchant', 'note', 'any']).default('merchant'),
+  match_type: z.enum(['contains', 'starts_with', 'exact']).default('contains'),
+  pattern: z.string().trim().min(1, 'Match pattern is required').max(100),
+  tx_type: z.enum(['income', 'expense', 'any']).default('any'),
+  category_id: z.string().nullable().optional(),
+  tag: z.string().trim().max(32).default(''),
+  priority: z.number().int().min(1).max(1000).default(100),
+  is_active: z.boolean().optional().default(true),
+});
+
+export const updateCategorizationRuleSchema = createCategorizationRuleSchema.partial();
+
+export const uploadReceiptSchema = z.object({
+  filename: z.string().trim().min(1).max(180),
+  data_base64: z.string().min(16, 'Receipt file content is required'),
+});
 
 export const upsertBudgetSchema = z.object({
   category_id: z.string().min(1, 'Category is required'),
@@ -218,6 +414,7 @@ export const csvCommitRowSchema = z.object({
   is_refund: z.boolean().default(false),
   amount_minor: positiveMinorSchema,
   category_id: z.string().nullable().optional(),
+  tags: z.array(z.string().trim().min(1).max(32)).max(12).optional().default([]),
 });
 
 export const csvCommitRequestSchema = z.object({

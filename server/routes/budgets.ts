@@ -1,26 +1,39 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import type { DB } from '../db/database.js';
-import { getCurrentMonth, isValidMonthString, shiftMonth } from '../../shared/dates.js';
+import type { CalendarSystem } from '../../shared/types.js';
+import { getCurrentMonth, isValidMonthString } from '../../shared/dates.js';
+import { getCurrentBsMonth, isValidBsMonthString } from '../../shared/bsCalendar.js';
 import { upsertBudgetSchema } from '../../shared/schemas.js';
-import { getBudgetsForMonth } from '../services/ledger.js';
+import { getBudgetsForMonth, shiftPeriodMonth } from '../services/ledger.js';
 import { getAuthUserId } from '../middleware/auth.js';
+
+function validateCalendarMonth(month: string, calendar: CalendarSystem): boolean {
+  return calendar === 'bs' ? isValidBsMonthString(month) : isValidMonthString(month);
+}
 
 export function createBudgetsRouter(db: DB): Router {
   const router = Router();
 
   router.get('/', async (req, res) => {
     const userId = getAuthUserId(req);
-    const monthParam = req.query.month ? String(req.query.month) : getCurrentMonth();
-    if (!isValidMonthString(monthParam)) {
+    const calendar: CalendarSystem = req.query.calendar === 'bs' ? 'bs' : 'ad';
+    const monthParam = req.query.month
+      ? String(req.query.month)
+      : calendar === 'bs'
+        ? getCurrentBsMonth()
+        : getCurrentMonth();
+
+    if (!validateCalendarMonth(monthParam, calendar)) {
       res.status(400).json({ error: 'Invalid month parameter. Expected YYYY-MM.' });
       return;
     }
-    res.json(await getBudgetsForMonth(db, userId, monthParam));
+    res.json(await getBudgetsForMonth(db, userId, monthParam, calendar));
   });
 
   router.put('/', async (req, res) => {
     const userId = getAuthUserId(req);
+    const calendar: CalendarSystem = req.body?.calendar === 'bs' ? 'bs' : 'ad';
     const parsed = upsertBudgetSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -58,17 +71,23 @@ export function createBudgetsRouter(db: DB): Router {
       );
     }
 
-    res.json(await getBudgetsForMonth(db, userId, month));
+    res.json(await getBudgetsForMonth(db, userId, month, calendar));
   });
 
   router.post('/copy-previous', async (req, res) => {
     const userId = getAuthUserId(req);
-    const monthParam = req.body?.month ? String(req.body.month) : getCurrentMonth();
-    if (!isValidMonthString(monthParam)) {
+    const calendar: CalendarSystem = req.body?.calendar === 'bs' ? 'bs' : 'ad';
+    const monthParam = req.body?.month
+      ? String(req.body.month)
+      : calendar === 'bs'
+        ? getCurrentBsMonth()
+        : getCurrentMonth();
+
+    if (!validateCalendarMonth(monthParam, calendar)) {
       res.status(400).json({ error: 'Invalid month parameter. Expected YYYY-MM.' });
       return;
     }
-    const prevMonth = shiftMonth(monthParam, -1);
+    const prevMonth = shiftPeriodMonth(monthParam, -1, calendar);
     const prevBudgets = await db.query<{
       category_id: string;
       limit_minor: number;
@@ -93,7 +112,7 @@ export function createBudgetsRouter(db: DB): Router {
       }
     });
 
-    res.json({ copied, budgets: await getBudgetsForMonth(db, userId, monthParam) });
+    res.json({ copied, budgets: await getBudgetsForMonth(db, userId, monthParam, calendar) });
   });
 
   router.delete('/:id', async (req, res) => {

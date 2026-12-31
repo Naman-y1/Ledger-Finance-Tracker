@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Copy, Pencil, PieChart, Tags, Trash2, X } from 'lucide-react';
 import type { BudgetStatus, BudgetsResponse } from '@shared/types';
-import { formatMonthLabel, getCurrentMonth, getMonthBounds } from '@shared/dates';
+import { formatMonthLabel, getMonthBounds } from '@shared/dates';
 import {
-  formatMinor,
-  minorToInputString,
-  parseMoneyToMinor,
-} from '@shared/money';
+  adMonthToBsMonth,
+  bsMonthToAdMonth,
+  formatBsMonthLabel,
+  getBsMonthBounds,
+  isValidBsMonthString,
+} from '@shared/bsCalendar';
+import { minorToInputString, parseMoneyToMinor } from '@shared/money';
 import { api, ApiError } from '../lib/api';
 import { useLedger } from '../lib/ledgerContext';
 import { useToast } from '../lib/toast';
@@ -18,7 +21,15 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { CategoryManagerModal } from '../components/CategoryManagerModal';
 
 export function BudgetsPage() {
-  const [month, setMonth] = useState(getCurrentMonth);
+  const {
+    revision,
+    currency: workspaceCurrency,
+    calendarSystem,
+    currentPeriodMonth,
+    formatMoney,
+    bumpRevision,
+  } = useLedger();
+  const [month, setMonth] = useState(currentPeriodMonth);
   const [data, setData] = useState<BudgetsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
@@ -27,14 +38,26 @@ export function BudgetsPage() {
   const [copying, setCopying] = useState(false);
   const [catModalOpen, setCatModalOpen] = useState(false);
 
-  const { revision, currency: workspaceCurrency, bumpRevision } = useLedger();
   const toast = useToast();
 
   useEffect(() => {
+    setMonth((prev) => {
+      if (calendarSystem === 'bs') {
+        return isValidBsMonthString(prev) ? prev : adMonthToBsMonth(prev);
+      }
+      return isValidBsMonthString(prev) ? bsMonthToAdMonth(prev) : prev;
+    });
+  }, [calendarSystem]);
+
+  useEffect(() => {
+    const validForCal =
+      calendarSystem === 'bs' ? isValidBsMonthString(month) : !isValidBsMonthString(month);
+    if (!validForCal) return;
+
     let active = true;
     setLoading(true);
     api
-      .getBudgets(month)
+      .getBudgets(month, calendarSystem)
       .then((res) => {
         if (active) setData(res);
       })
@@ -47,7 +70,7 @@ export function BudgetsPage() {
     return () => {
       active = false;
     };
-  }, [month, revision]);
+  }, [month, calendarSystem, revision]);
 
   const startEditLimit = (item: BudgetStatus) => {
     setEditingCatId(item.category_id);
@@ -68,6 +91,7 @@ export function BudgetsPage() {
         month,
         limit_minor: parsed.minor,
         rollover_enabled: item.rollover_enabled,
+        calendar: calendarSystem,
       });
       setData(updated);
       setEditingCatId(null);
@@ -88,6 +112,7 @@ export function BudgetsPage() {
         month,
         limit_minor: item.limit_minor,
         rollover_enabled: !item.rollover_enabled,
+        calendar: calendarSystem,
       });
       setData(updated);
       bumpRevision();
@@ -120,7 +145,7 @@ export function BudgetsPage() {
   const handleCopyPrevious = async () => {
     setCopying(true);
     try {
-      const res = await api.copyPreviousBudgets(month);
+      const res = await api.copyPreviousBudgets(month, calendarSystem);
       setData(res.budgets);
       bumpRevision();
       if (res.copied === 0) {
@@ -136,7 +161,9 @@ export function BudgetsPage() {
   };
 
   const currency = data?.currency ?? workspaceCurrency;
-  const { start, end } = getMonthBounds(month);
+  const isBsMonth = calendarSystem === 'bs' && isValidBsMonthString(month);
+  const periodLabel = isBsMonth ? formatBsMonthLabel(month) : formatMonthLabel(month);
+  const { start, end } = isBsMonth ? getBsMonthBounds(month) : getMonthBounds(month);
 
   return (
     <div className="space-y-6 animate-fade-rise">
@@ -147,7 +174,7 @@ export function BudgetsPage() {
             Monthly budgets
           </h1>
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            Track category limits for {formatMonthLabel(month)} with optional rollover
+            Track category limits for {periodLabel} ({start} to {end}) with optional rollover
           </p>
         </div>
 
@@ -181,18 +208,18 @@ export function BudgetsPage() {
           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-sm)]">
             <p className="text-xs font-medium text-[var(--text-secondary)]">Total budgeted</p>
             <p className="font-mono-num mt-2 text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-              {formatMinor(data.summary.total_effective_budget_minor, currency)}
+              {formatMoney(data.summary.total_effective_budget_minor, currency)}
             </p>
             <p className="mt-1.5 text-xs text-[var(--text-muted)]">
               {data.summary.total_rollover_minor > 0 ? (
                 <>
                   Base{' '}
                   <span className="font-mono-num">
-                    {formatMinor(data.summary.total_budgeted_minor, currency)}
+                    {formatMoney(data.summary.total_budgeted_minor, currency)}
                   </span>{' '}
                   +{' '}
                   <span className="font-mono-num text-[var(--positive)]">
-                    {formatMinor(data.summary.total_rollover_minor, currency)}
+                    {formatMoney(data.summary.total_rollover_minor, currency)}
                   </span>{' '}
                   rollover
                 </>
@@ -205,10 +232,10 @@ export function BudgetsPage() {
           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-sm)]">
             <p className="text-xs font-medium text-[var(--text-secondary)]">Total spent</p>
             <p className="font-mono-num mt-2 text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-              {formatMinor(data.summary.total_spent_budgeted_minor, currency)}
+              {formatMoney(data.summary.total_spent_budgeted_minor, currency)}
             </p>
             <p className="mt-1.5 text-xs text-[var(--text-muted)]">
-              Transfers strictly excluded
+              Includes splits · Excludes transfers & owed shares
             </p>
           </div>
 
@@ -221,7 +248,7 @@ export function BudgetsPage() {
                   : 'text-[var(--positive)]'
               }`}
             >
-              {formatMinor(data.summary.total_remaining_minor, currency)}
+              {formatMoney(data.summary.total_remaining_minor, currency)}
             </p>
             <p className="mt-1.5 text-xs text-[var(--text-muted)]">
               {data.summary.total_remaining_minor < 0 ? 'Over total budget' : 'Headroom left'}
@@ -312,15 +339,15 @@ export function BudgetsPage() {
                             <>
                               Base{' '}
                               <span className="font-mono-num">
-                                {formatMinor(item.limit_minor, currency)}
+                                {formatMoney(item.limit_minor, currency)}
                               </span>{' '}
                               +{' '}
                               <span className="font-mono-num text-[var(--positive)]">
-                                {formatMinor(item.rollover_minor, currency)}
+                                {formatMoney(item.rollover_minor, currency)}
                               </span>{' '}
                               rollover ={' '}
                               <span className="font-mono-num text-[var(--text-primary)]">
-                                {formatMinor(item.effective_limit_minor, currency)}
+                                {formatMoney(item.effective_limit_minor, currency)}
                               </span>
                             </>
                           ) : (
@@ -361,7 +388,7 @@ export function BudgetsPage() {
                           value={limitInput}
                           onChange={(e) => setLimitInput(e.target.value)}
                           placeholder="0.00"
-                          className="font-mono-num h-8 w-28 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-right text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          className="font-mono-num h-8 w-28 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-right text-xs text-[var(--text-primary)]"
                         />
                         <button
                           type="submit"
@@ -424,13 +451,13 @@ export function BudgetsPage() {
                         >
                           Spent{' '}
                           <span className="font-mono-num font-medium text-[var(--text-primary)]">
-                            {formatMinor(item.spent_minor, currency)}
+                            {formatMoney(item.spent_minor, currency)}
                           </span>
                         </Link>
                         <span className="text-[var(--text-secondary)]">
                           Limit{' '}
                           <span className="font-mono-num font-medium text-[var(--text-primary)]">
-                            {formatMinor(item.effective_limit_minor, currency)}
+                            {formatMoney(item.effective_limit_minor, currency)}
                           </span>
                         </span>
                       </div>
@@ -442,19 +469,19 @@ export function BudgetsPage() {
                         }`}
                       >
                         {item.remaining_minor < 0
-                          ? `Over by ${formatMinor(Math.abs(item.remaining_minor), currency)}`
-                          : `${formatMinor(item.remaining_minor, currency)} remaining`}
+                          ? `Over by ${formatMoney(Math.abs(item.remaining_minor), currency)}`
+                          : `${formatMoney(item.remaining_minor, currency)} remaining`}
                       </span>
                     </div>
                   </div>
                 ) : (
                   <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                    <span>No limit configured for {formatMonthLabel(month)}</span>
+                    <span>No limit configured for {periodLabel}</span>
                     <Link
                       to={txDrillUrl}
                       className="font-mono-num text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     >
-                      {formatMinor(item.spent_minor, currency)} spent
+                      {formatMoney(item.spent_minor, currency)} spent
                     </Link>
                   </div>
                 )}

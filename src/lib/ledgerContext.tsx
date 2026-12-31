@@ -7,12 +7,20 @@ import React, {
 } from 'react';
 import type {
   AccountWithBalance,
+  CalendarSystem,
   CategoryWithUsage,
+  NumberFormatStyle,
   SupportedCurrency,
   TransactionDetail,
   TransactionType,
 } from '@shared/types';
-import { DEFAULT_CURRENCY } from '@shared/money';
+import {
+  DEFAULT_CURRENCY,
+  formatMinor,
+  type FormatMoneyOptions,
+} from '@shared/money';
+import { formatDisplayDate, getCurrentMonth } from '@shared/dates';
+import { formatBsDate, getCurrentBsMonth } from '@shared/bsCalendar';
 import { api } from './api';
 import { useAuth } from './authContext';
 import { useToast } from './toast';
@@ -26,8 +34,15 @@ export interface TransactionModalInitial {
 
 interface LedgerContextValue {
   currency: SupportedCurrency;
+  calendarSystem: CalendarSystem;
+  numberFormat: NumberFormatStyle;
   updatingCurrency: boolean;
   setCurrency: (next: SupportedCurrency) => Promise<void>;
+  setCalendarSystem: (next: CalendarSystem) => Promise<void>;
+  setNumberFormat: (next: NumberFormatStyle) => Promise<void>;
+  formatMoney: (minor: number, cur?: string, opts?: FormatMoneyOptions) => string;
+  formatDate: (adDateStr: string) => string;
+  currentPeriodMonth: string;
   accounts: AccountWithBalance[];
   activeAccounts: AccountWithBalance[];
   categories: CategoryWithUsage[];
@@ -47,6 +62,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const toast = useToast();
   const [currency, setCurrencyState] = useState<SupportedCurrency>(DEFAULT_CURRENCY);
+  const [calendarSystem, setCalendarSystemState] = useState<CalendarSystem>('ad');
+  const [numberFormat, setNumberFormatState] = useState<NumberFormatStyle>('standard');
   const [updatingCurrency, setUpdatingCurrency] = useState(false);
   const [accounts, setAccounts] = useState<AccountWithBalance[]>([]);
   const [categories, setCategories] = useState<CategoryWithUsage[]>([]);
@@ -60,6 +77,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       setAccounts([]);
       setCategories([]);
       setCurrencyState(DEFAULT_CURRENCY);
+      setCalendarSystemState('ad');
+      setNumberFormatState('standard');
       setTxModalOpen(false);
       setTxModalInitial(null);
       setLoadingMeta(false);
@@ -73,6 +92,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         api.getCategories(),
       ]);
       if (settingsRes?.currency) setCurrencyState(settingsRes.currency);
+      if (settingsRes?.calendar_system) setCalendarSystemState(settingsRes.calendar_system);
+      if (settingsRes?.number_format) setNumberFormatState(settingsRes.number_format);
       setAccounts(accRes.items);
       setCategories(catRes.items);
     } finally {
@@ -104,6 +125,64 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     },
     [bumpRevision, toast]
   );
+
+  const setCalendarSystem = useCallback(
+    async (next: CalendarSystem) => {
+      if (next === calendarSystem) return;
+      setUpdatingCurrency(true);
+      try {
+        const res = await api.updateSettings({ calendar_system: next });
+        setCalendarSystemState(res.calendar_system);
+        bumpRevision();
+        toast.success(
+          res.calendar_system === 'bs'
+            ? 'Switched to Bikram Sambat (BS) calendar'
+            : 'Switched to Gregorian (AD) calendar'
+        );
+      } catch {
+        toast.error('Could not update calendar system');
+      } finally {
+        setUpdatingCurrency(false);
+      }
+    },
+    [bumpRevision, calendarSystem, toast]
+  );
+
+  const setNumberFormat = useCallback(
+    async (next: NumberFormatStyle) => {
+      if (next === numberFormat) return;
+      setUpdatingCurrency(true);
+      try {
+        const res = await api.updateSettings({ number_format: next });
+        setNumberFormatState(res.number_format);
+        toast.success(
+          res.number_format === 'south_asian'
+            ? 'Enabled Lakh / Crore number grouping'
+            : 'Enabled standard international grouping'
+        );
+      } catch {
+        toast.error('Could not update number formatting');
+      } finally {
+        setUpdatingCurrency(false);
+      }
+    },
+    [numberFormat, toast]
+  );
+
+  const formatMoney = useCallback(
+    (minor: number, cur?: string, opts?: FormatMoneyOptions) =>
+      formatMinor(minor, cur ?? currency, { numberFormat, ...opts }),
+    [currency, numberFormat]
+  );
+
+  const formatDate = useCallback(
+    (adDateStr: string) =>
+      calendarSystem === 'bs' ? formatBsDate(adDateStr, true) : formatDisplayDate(adDateStr),
+    [calendarSystem]
+  );
+
+  const currentPeriodMonth =
+    calendarSystem === 'bs' ? getCurrentBsMonth() : getCurrentMonth();
 
   const openAddTransaction = useCallback((initial?: TransactionModalInitial) => {
     setTxModalInitial(initial ?? null);
@@ -152,8 +231,15 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     <LedgerContext.Provider
       value={{
         currency,
+        calendarSystem,
+        numberFormat,
         updatingCurrency,
         setCurrency,
+        setCalendarSystem,
+        setNumberFormat,
+        formatMoney,
+        formatDate,
+        currentPeriodMonth,
         accounts,
         activeAccounts,
         categories,

@@ -2,7 +2,8 @@ import { Router } from 'express';
 import type { DB } from '../db/database.js';
 import { seedSampleDataForUser } from '../db/seed.js';
 import { updateSettingsSchema } from '../../shared/schemas.js';
-import { exportUserData, getPrimaryCurrency } from '../services/ledger.js';
+import { exportUserData, getUserSettings } from '../services/ledger.js';
+import { extractRequestMeta, recordAuditLog } from '../services/audit.js';
 import { getAuthUserId } from '../middleware/auth.js';
 
 export function createSettingsRouter(db: DB): Router {
@@ -10,7 +11,7 @@ export function createSettingsRouter(db: DB): Router {
 
   router.get('/', async (req, res) => {
     const userId = getAuthUserId(req);
-    res.json({ currency: await getPrimaryCurrency(db, userId) });
+    res.json(await getUserSettings(db, userId));
   });
 
   router.patch('/', async (req, res) => {
@@ -24,30 +25,39 @@ export function createSettingsRouter(db: DB): Router {
       return;
     }
 
-    const { currency, applyToAccounts } = parsed.data;
+    const current = await getUserSettings(db, userId);
+    const nextCurrency = parsed.data.currency ?? current.currency;
+    const nextCalendar = parsed.data.calendar_system ?? current.calendar_system;
+    const nextFormat = parsed.data.number_format ?? current.number_format;
     const nowIso = new Date().toISOString();
 
     await db.withTransaction(async (tx) => {
       await tx.execute(
-        `INSERT INTO user_settings (user_id, currency, updated_at)
-         VALUES (?, ?, ?)
+        `INSERT INTO user_settings (user_id, currency, calendar_system, number_format, updated_at)
+         VALUES (?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            currency = VALUES(currency),
+           calendar_system = VALUES(calendar_system),
+           number_format = VALUES(number_format),
            updated_at = VALUES(updated_at)`,
-        [userId, currency, nowIso]
+        [userId, nextCurrency, nextCalendar, nextFormat, nowIso]
       );
 
-      if (applyToAccounts) {
-        await tx.execute('UPDATE accounts SET currency = ? WHERE user_id = ?', [currency, userId]);
+      if (parsed.data.currency && parsed.data.applyToAccounts) {
+        await tx.execute('UPDATE accounts SET currency = ? WHERE user_id = ?', [
+          nextCurrency,
+          userId,
+        ]);
       }
     });
 
-    res.json({ currency });
+    res.json({
+      currency: nextCurrency,
+      calendar_system: nextCalendar,
+      number_format: nextFormat,
+    });
   });
 
-  /**
-   * Opt-in sample data loader strictly for the authenticated user.
-   */
   router.post('/sample-data', async (req, res) => {
     const userId = getAuthUserId(req);
     const existing = await db.queryOne<{ count: number }>(
@@ -66,13 +76,16 @@ export function createSettingsRouter(db: DB): Router {
     res.status(201).json(result);
   });
 
-  /**
-   * Personal data export strictly scoped to the authenticated session user.
-   * Full database backup and restore remain server-side CLI scripts only.
-   */
   router.get('/export', async (req, res) => {
     const userId = getAuthUserId(req);
-    res.json(await exportUserData(db, userId));
+    const exported = await exportUserData(db, userId);
+    await recordAuditLog(db, {
+      userId,
+      eventType: 'data_exported',
+      meta: extractRequestMeta(req),
+      detail: `Exported ${exported.transactions.length} transactions`,
+    });
+    res.json(exported);
   });
 
   return router;

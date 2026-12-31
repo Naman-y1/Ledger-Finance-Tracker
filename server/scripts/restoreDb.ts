@@ -11,6 +11,13 @@ import {
 } from './backupDb.js';
 
 const DELETE_ORDER: readonly BackupTableName[] = [
+  'recurring_occurrences',
+  'recurring_rules',
+  'receipts',
+  'transaction_splits',
+  'categorization_rules',
+  'fx_rates',
+  'savings_goals',
   'transactions',
   'budgets',
   'import_batches',
@@ -18,6 +25,8 @@ const DELETE_ORDER: readonly BackupTableName[] = [
   'categories',
   'user_settings',
   'recovery_codes',
+  'audit_logs',
+  'twofa_challenges',
   'sessions',
   'users',
   'app_meta',
@@ -25,10 +34,31 @@ const DELETE_ORDER: readonly BackupTableName[] = [
 
 const TABLE_COLUMNS: Record<BackupTableName, readonly string[]> = {
   app_meta: ['key', 'value'],
-  users: ['id', 'username', 'username_lower', 'password_hash', 'created_at'],
-  sessions: ['token_hash', 'user_id', 'created_at', 'expires_at', 'last_seen_at'],
+  users: [
+    'id',
+    'username',
+    'username_lower',
+    'password_hash',
+    'totp_secret',
+    'totp_pending_secret',
+    'totp_enabled',
+    'created_at',
+  ],
+  sessions: [
+    'token_hash',
+    'id',
+    'user_id',
+    'ip_address',
+    'user_agent',
+    'device_label',
+    'created_at',
+    'expires_at',
+    'last_seen_at',
+  ],
+  twofa_challenges: ['token_hash', 'user_id', 'expires_at', 'created_at'],
+  audit_logs: ['id', 'user_id', 'event_type', 'ip_address', 'user_agent', 'detail', 'created_at'],
   recovery_codes: ['id', 'user_id', 'code_hash', 'used_at', 'created_at'],
-  user_settings: ['user_id', 'currency', 'updated_at'],
+  user_settings: ['user_id', 'currency', 'calendar_system', 'number_format', 'updated_at'],
   accounts: [
     'id',
     'user_id',
@@ -64,9 +94,97 @@ const TABLE_COLUMNS: Record<BackupTableName, readonly string[]> = {
     'transfer_direction',
     'is_refund',
     'import_batch_id',
+    'reconciliation_status',
+    'tags_json',
+    'reimbursement_status',
+    'reimbursement_counterparty',
+    'reimbursable_minor',
     'created_at',
   ],
   budgets: ['id', 'user_id', 'category_id', 'month', 'limit_minor', 'rollover_enabled'],
+  transaction_splits: ['id', 'user_id', 'transaction_id', 'category_id', 'amount_minor', 'note'],
+  receipts: [
+    'id',
+    'user_id',
+    'transaction_id',
+    'storage_key',
+    'original_filename',
+    'mime_type',
+    'size_bytes',
+    'created_at',
+  ],
+  recurring_rules: [
+    'id',
+    'user_id',
+    'name',
+    'type',
+    'account_id',
+    'to_account_id',
+    'category_id',
+    'amount_minor',
+    'merchant',
+    'note',
+    'frequency',
+    'interval_count',
+    'day_of_month',
+    'is_last_day_of_month',
+    'day_of_week',
+    'start_date',
+    'end_date',
+    'next_due_date',
+    'post_mode',
+    'is_active',
+    'created_at',
+  ],
+  recurring_occurrences: [
+    'id',
+    'user_id',
+    'rule_id',
+    'due_date',
+    'amount_minor',
+    'merchant',
+    'note',
+    'category_id',
+    'status',
+    'posted_transaction_id',
+    'created_at',
+  ],
+  savings_goals: [
+    'id',
+    'user_id',
+    'name',
+    'target_minor',
+    'saved_minor',
+    'deadline_date',
+    'linked_account_id',
+    'color',
+    'note',
+    'is_completed',
+    'created_at',
+  ],
+  fx_rates: [
+    'id',
+    'user_id',
+    'from_currency',
+    'to_currency',
+    'rate_micros',
+    'effective_date',
+    'created_at',
+  ],
+  categorization_rules: [
+    'id',
+    'user_id',
+    'name',
+    'match_field',
+    'match_type',
+    'pattern',
+    'tx_type',
+    'category_id',
+    'tag',
+    'priority',
+    'is_active',
+    'created_at',
+  ],
 };
 
 export function validateSnapshot(data: unknown): FullDatabaseSnapshot {
@@ -85,10 +203,6 @@ export function validateSnapshot(data: unknown): FullDatabaseSnapshot {
   return obj as FullDatabaseSnapshot;
 }
 
-/**
- * Atomically restores a validated full MySQL backup snapshot.
- * Server-side CLI utility only — never exposed via HTTP routes.
- */
 export async function restoreFullDatabaseSnapshot(
   db: DB,
   snapshot: FullDatabaseSnapshot
@@ -134,10 +248,7 @@ async function runCli() {
   const confirmed = process.argv.includes('--yes');
 
   if (!fileArg || !confirmed) {
-    console.error(
-      'Usage: npm run db:restore -- --file backups/<backup-file>.json --yes'
-    );
-    console.error('WARNING: Restoring replaces all data in the target MySQL database.');
+    console.error('Usage: npm run db:restore -- --file backups/<backup-file>.json --yes');
     process.exit(1);
   }
 

@@ -8,6 +8,8 @@ export const BACKUP_TABLES = [
   'app_meta',
   'users',
   'sessions',
+  'twofa_challenges',
+  'audit_logs',
   'recovery_codes',
   'user_settings',
   'accounts',
@@ -15,6 +17,13 @@ export const BACKUP_TABLES = [
   'import_batches',
   'transactions',
   'budgets',
+  'transaction_splits',
+  'receipts',
+  'recurring_rules',
+  'recurring_occurrences',
+  'savings_goals',
+  'fx_rates',
+  'categorization_rules',
 ] as const;
 
 export type BackupTableName = (typeof BACKUP_TABLES)[number];

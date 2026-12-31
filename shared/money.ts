@@ -18,11 +18,30 @@ export interface FormatMoneyOptions {
   signed?: boolean;
   /** Compact formatting for chart axes (e.g. $1.2k). Keeps integer rounding exact. */
   compact?: boolean;
+  /** Number grouping style: standard (125,000.00) or south_asian (1,25,000.00 Lakh/Crore). */
+  numberFormat?: NumberFormatStyle;
 }
 
-import type { SupportedCurrency } from './types.js';
+import type { NumberFormatStyle, SupportedCurrency } from './types.js';
 
 export const DEFAULT_CURRENCY: SupportedCurrency = 'NPR';
+
+export const FX_MICROS_SCALE = 1_000_000;
+
+/**
+ * Default approximate FX rates relative to 1 unit of currency -> NPR in integer micros
+ * (users can customize or add dated snapshots per pair at any time).
+ */
+export const DEFAULT_RATES_TO_NPR_MICROS: Record<SupportedCurrency, number> = {
+  NPR: 1_000_000,
+  INR: 1_600_000,
+  USD: 136_000_000,
+  EUR: 148_000_000,
+  GBP: 172_000_000,
+  CAD: 98_000_000,
+  AUD: 88_000_000,
+  JPY: 900_000,
+};
 
 export const SUPPORTED_CURRENCIES: ReadonlyArray<{
   code: SupportedCurrency;
@@ -206,7 +225,16 @@ export function parseSignedMoneyToMinor(raw: string): number | null {
   return parsed.isNegative ? -parsed.minor : parsed.minor;
 }
 
-function addThousandsCommas(intDigits: string): string {
+function addThousandsCommas(
+  intDigits: string,
+  style: NumberFormatStyle = 'standard'
+): string {
+  if (style === 'south_asian') {
+    if (intDigits.length <= 3) return intDigits;
+    const lastThree = intDigits.slice(-3);
+    const rest = intDigits.slice(0, -3);
+    return `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${lastThree}`;
+  }
   return intDigits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
@@ -219,7 +247,7 @@ export function formatMinor(
   options: FormatMoneyOptions = {}
 ): string {
   const safe = Number.isFinite(minor) ? Math.trunc(minor) : 0;
-  const { showPlus = false, signed = true, compact = false } = options;
+  const { showPlus = false, signed = true, compact = false, numberFormat = 'standard' } = options;
   const symbol = getCurrencySymbol(currency);
   const isNeg = safe < 0;
   const abs = Math.abs(safe);
@@ -227,16 +255,30 @@ export function formatMinor(
   const signPrefix = isNeg && signed ? '-' : !isNeg && showPlus && safe > 0 ? '+' : '';
 
   if (compact) {
+    if (numberFormat === 'south_asian') {
+      if (abs >= 1_000_000_000) {
+        // >= 1 Crore (1,00,00,000.00)
+        const tenthsCr = Math.round(abs / 100_000_000);
+        const whole = Math.floor(tenthsCr / 10);
+        const dec = tenthsCr % 10;
+        return `${signPrefix}${symbol}${dec === 0 ? whole : `${whole}.${dec}`}Cr`;
+      }
+      if (abs >= 10_000_000) {
+        // >= 1 Lakh (1,00,000.00)
+        const tenthsL = Math.round(abs / 1_000_000);
+        const whole = Math.floor(tenthsL / 10);
+        const dec = tenthsL % 10;
+        return `${signPrefix}${symbol}${dec === 0 ? whole : `${whole}.${dec}`}L`;
+      }
+    }
     // Integer-based compact notation for chart axes
     if (abs >= 100_000_000) {
-      // >= $1,000,000
       const tenthsM = Math.round(abs / 10_000_000);
       const whole = Math.floor(tenthsM / 10);
       const dec = tenthsM % 10;
       return `${signPrefix}${symbol}${dec === 0 ? whole : `${whole}.${dec}`}M`;
     }
     if (abs >= 100_000) {
-      // >= $1,000
       const tenthsK = Math.round(abs / 10_000);
       const whole = Math.floor(tenthsK / 10);
       const dec = tenthsK % 10;
@@ -248,10 +290,46 @@ export function formatMinor(
 
   const whole = Math.floor(abs / 100);
   const cents = abs % 100;
-  const wholeFormatted = addThousandsCommas(String(whole));
+  const wholeFormatted = addThousandsCommas(String(whole), numberFormat);
   const centsFormatted = String(cents).padStart(2, '0');
 
   return `${signPrefix}${symbol}${wholeFormatted}.${centsFormatted}`;
+}
+
+/**
+ * Pure BigInt FX conversion using integer rate_micros (rate * 1_000_000).
+ * Rounds half-up cleanly without floating-point drift.
+ */
+export function convertMinorWithRateMicros(amountMinor: number, rateMicros: number): number {
+  if (amountMinor === 0 || rateMicros === FX_MICROS_SCALE) return Math.trunc(amountMinor);
+  const isNeg = amountMinor < 0;
+  const absAmt = BigInt(Math.abs(Math.trunc(amountMinor)));
+  const rate = BigInt(Math.max(0, Math.trunc(rateMicros)));
+  const scale = BigInt(FX_MICROS_SCALE);
+  const converted = Number((absAmt * rate + scale / 2n) / scale);
+  return isNeg ? -converted : converted;
+}
+
+/**
+ * Parses a decimal FX rate string (e.g. "136.50" or "0.00735") into positive integer micros.
+ */
+export function parseRateToMicros(raw: string): number | null {
+  const s = raw.trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  const [whole, frac = ''] = s.split('.');
+  if (whole.length > 9) return null;
+  const padded = (frac + '000000').slice(0, 6);
+  const seventh = frac.length > 6 ? Number(frac[6]) : 0;
+  const micros = BigInt(whole) * BigInt(FX_MICROS_SCALE) + BigInt(padded) + (seventh >= 5 ? 1n : 0n);
+  if (micros <= 0n || micros > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(micros);
+}
+
+export function microsToRateString(rateMicros: number): string {
+  const safe = Math.max(0, Math.trunc(rateMicros));
+  const whole = Math.floor(safe / FX_MICROS_SCALE);
+  const frac = String(safe % FX_MICROS_SCALE).padStart(6, '0').replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : `${whole}.00`;
 }
 
 /**

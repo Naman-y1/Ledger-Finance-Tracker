@@ -3,12 +3,21 @@ import type { AuthUser, SupportedCurrency } from '@shared/types';
 import { api } from './api';
 import { clearOfflineCachedData } from './offlineCache';
 
+export interface LoginStepResult {
+  requires2fa: boolean;
+  challengeToken?: string;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   authLoading: boolean;
   pendingRecoveryCodes: string[] | null;
   refreshAuth: () => Promise<void>;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<LoginStepResult>;
+  verify2faLogin: (
+    challengeToken: string,
+    code: string
+  ) => Promise<{ usedRecoveryCode: boolean }>;
   signup: (username: string, password: string, currency: SupportedCurrency) => Promise<void>;
   resetPassword: (username: string, recoveryCode: string, newPassword: string) => Promise<number>;
   logout: () => Promise<void>;
@@ -55,9 +64,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('ledger:unauthorized', handleUnauthorized);
   }, [clearClientSession]);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res = await api.login({ username, password });
+  const login = useCallback(
+    async (username: string, password: string): Promise<LoginStepResult> => {
+      const res = await api.login({ username, password });
+      if (res.requires_2fa && res.challenge_token) {
+        return { requires2fa: true, challengeToken: res.challenge_token };
+      }
+      if (res.user) {
+        setUser(res.user);
+      }
+      return { requires2fa: false };
+    },
+    []
+  );
+
+  const verify2faLogin = useCallback(async (challengeToken: string, code: string) => {
+    const res = await api.verify2faLogin({ challenge_token: challengeToken, code });
     setUser(res.user);
+    return { usedRecoveryCode: res.used_recovery_code };
   }, []);
 
   const signup = useCallback(
@@ -102,6 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         pendingRecoveryCodes,
         refreshAuth,
         login,
+        verify2faLogin,
         signup,
         resetPassword,
         logout,

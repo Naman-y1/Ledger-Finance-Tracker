@@ -9,6 +9,8 @@ import type {
 } from '../../shared/types.js';
 import { parseFlexibleDate } from '../../shared/dates.js';
 import { parseMoneyToMinor } from '../../shared/money.js';
+import { evaluateRulesAgainstEntry, listCategorizationRules } from './rules.js';
+import { deleteReceiptFilesForTransactions } from './receipts.js';
 
 export function normalizeMerchant(raw: string): string {
   return raw
@@ -45,13 +47,13 @@ const STOP_WORDS = new Set([
 ]);
 
 const FALLBACK_KEYWORDS: Array<{ categoryName: string; keywords: string[] }> = [
-  { categoryName: 'Groceries', keywords: ['trader', 'whole foods', 'kroger', 'safeway', 'aldi', 'costco', 'market', 'grocery', 'supermarket'] },
-  { categoryName: 'Dining', keywords: ['coffee', 'starbucks', 'cafe', 'restaurant', 'bakery', 'pizza', 'sushi', 'sweetgreen', 'chipotle', 'grill', 'bistro', 'diner'] },
-  { categoryName: 'Transport', keywords: ['uber', 'lyft', 'shell', 'chevron', 'exxon', 'transit', 'metro', 'parking', 'airline', 'fuel', 'gas'] },
-  { categoryName: 'Utilities', keywords: ['electric', 'power', 'water', 'fiber', 'internet', 'comcast', 'verizon', 'att', 'utility', 'energy'] },
+  { categoryName: 'Groceries', keywords: ['trader', 'whole foods', 'kroger', 'safeway', 'aldi', 'costco', 'market', 'grocery', 'supermarket', 'bhatbhateni', 'salesberry'] },
+  { categoryName: 'Dining', keywords: ['coffee', 'starbucks', 'cafe', 'restaurant', 'bakery', 'pizza', 'sushi', 'sweetgreen', 'chipotle', 'grill', 'bistro', 'diner', 'himalayan java', 'foodmandu'] },
+  { categoryName: 'Transport', keywords: ['uber', 'lyft', 'pathao', 'indrive', 'shell', 'chevron', 'exxon', 'transit', 'metro', 'parking', 'airline', 'fuel', 'gas', 'petrol'] },
+  { categoryName: 'Utilities', keywords: ['electric', 'power', 'water', 'fiber', 'internet', 'worldlink', 'vianet', 'ntc', 'ncell', 'nea', 'utility', 'energy'] },
   { categoryName: 'Housing', keywords: ['rent', 'apartments', 'mortgage', 'property', 'hoa'] },
-  { categoryName: 'Entertainment', keywords: ['spotify', 'netflix', 'hulu', 'cinema', 'theater', 'drafthouse', 'concert', 'steam', 'nyt'] },
-  { categoryName: 'Shopping', keywords: ['amazon', 'uniqlo', 'target', 'walmart', 'apple', 'nike', 'rei', 'ikea', 'best buy'] },
+  { categoryName: 'Entertainment', keywords: ['spotify', 'netflix', 'hulu', 'cinema', 'qfx', 'theater', 'drafthouse', 'concert', 'steam', 'nyt'] },
+  { categoryName: 'Shopping', keywords: ['amazon', 'daraz', 'uniqlo', 'target', 'walmart', 'apple', 'nike', 'rei', 'ikea', 'best buy'] },
   { categoryName: 'Healthcare', keywords: ['pharmacy', 'cvs', 'walgreens', 'medical', 'clinic', 'dental', 'hospital', 'doctor', 'health'] },
   { categoryName: 'Salary', keywords: ['payroll', 'salary', 'direct deposit', 'employer'] },
   { categoryName: 'Freelance', keywords: ['invoice', 'client', 'consulting', 'retainer', 'stripe payout'] },
@@ -83,7 +85,7 @@ export async function previewCsvImport(
     return (row[idx] ?? '').trim();
   };
 
-  const [categories, existingRows, historyRows] = await Promise.all([
+  const [categories, existingRows, historyRows, userRules] = await Promise.all([
     db.query<{ id: string; name: string; type: 'income' | 'expense' }>(
       'SELECT id, name, type FROM categories WHERE user_id = ?',
       [userId]
@@ -98,6 +100,7 @@ export async function previewCsvImport(
        WHERE user_id = ? AND category_id IS NOT NULL AND type != 'transfer' AND TRIM(merchant) != ''`,
       [userId]
     ),
+    listCategorizationRules(db, userId),
   ]);
 
   const categoryByLowerName = new Map(categories.map((c) => [c.name.toLowerCase(), c]));
@@ -146,24 +149,42 @@ export async function previewCsvImport(
     return bestId;
   };
 
-  const suggestCategory = (
+  const suggestCategoryAndTags = (
     merchant: string,
+    note: string,
     normalizedMerchant: string,
     txType: 'income' | 'expense',
     csvCategoryRaw: string
-  ): { id: string | null; reason: string | null } => {
-    if (csvCategoryRaw) {
-      const matched = categoryByLowerName.get(csvCategoryRaw.toLowerCase());
-      if (matched && matched.type === txType) {
-        return { id: matched.id, reason: 'Matched from CSV category column' };
+  ): { id: string | null; tags: string[]; reason: string | null } => {
+    // 1. Explicit user auto-categorization rule (highest automated priority)
+    const ruleHit = evaluateRulesAgainstEntry(userRules, { merchant, note, type: txType });
+    const ruleTags = ruleHit?.tag ? [ruleHit.tag] : [];
+    if (ruleHit?.category_id) {
+      const cat = categoryById.get(ruleHit.category_id);
+      if (cat && cat.type === txType) {
+        return {
+          id: cat.id,
+          tags: ruleTags,
+          reason: `Matched rule "${ruleHit.rule_name}"`,
+        };
       }
     }
 
-    const exactId = pickTopVote(exactVotes.get(`${txType}|${normalizedMerchant}`));
-    if (exactId) {
-      return { id: exactId, reason: 'Matched past merchant history' };
+    // 2. Direct CSV Category column match
+    if (csvCategoryRaw) {
+      const matched = categoryByLowerName.get(csvCategoryRaw.toLowerCase());
+      if (matched && matched.type === txType) {
+        return { id: matched.id, tags: ruleTags, reason: 'Matched from CSV category column' };
+      }
     }
 
+    // 3. Exact merchant history
+    const exactId = pickTopVote(exactVotes.get(`${txType}|${normalizedMerchant}`));
+    if (exactId) {
+      return { id: exactId, tags: ruleTags, reason: 'Matched past merchant history' };
+    }
+
+    // 4. Token keyword history
     const combinedScores = new Map<string, number>();
     for (const tok of tokenizeMerchant(normalizedMerchant)) {
       const tVotes = tokenVotes.get(`${txType}|${tok}`);
@@ -174,19 +195,24 @@ export async function previewCsvImport(
     }
     const tokenId = pickTopVote(combinedScores);
     if (tokenId) {
-      return { id: tokenId, reason: 'Matched merchant keyword from history' };
+      return { id: tokenId, tags: ruleTags, reason: 'Matched merchant keyword from history' };
     }
 
+    // 5. Built-in merchant keywords
     const lowerRaw = merchant.toLowerCase();
     for (const rule of FALLBACK_KEYWORDS) {
       const cat = categoryByLowerName.get(rule.categoryName.toLowerCase());
       if (!cat || cat.type !== txType) continue;
       if (rule.keywords.some((kw) => lowerRaw.includes(kw))) {
-        return { id: cat.id, reason: 'Suggested by merchant keyword' };
+        return { id: cat.id, tags: ruleTags, reason: 'Suggested by merchant keyword' };
       }
     }
 
-    return { id: null, reason: null };
+    return {
+      id: null,
+      tags: ruleTags,
+      reason: ruleHit?.tag ? `Tagged by rule "${ruleHit.rule_name}"` : null,
+    };
   };
 
   const seenInBatch = new Set<string>();
@@ -283,8 +309,8 @@ export async function previewCsvImport(
 
     const suggestion =
       !error && amount_minor !== null
-        ? suggestCategory(merchant, normalizedMerchant, type, rawCategory)
-        : { id: null, reason: null };
+        ? suggestCategoryAndTags(merchant, rawNote, normalizedMerchant, type, rawCategory)
+        : { id: null, tags: [], reason: null };
 
     if (error) {
       errorCount += 1;
@@ -306,6 +332,7 @@ export async function previewCsvImport(
       is_refund,
       amount_minor,
       suggested_category_id: suggestion.id,
+      suggested_tags: suggestion.tags,
       suggestion_reason: suggestion.reason,
       is_duplicate,
       duplicate_reason,
@@ -339,6 +366,7 @@ export async function commitCsvImport(
       is_refund: boolean;
       amount_minor: number;
       category_id?: string | null;
+      tags?: string[];
     }>;
     skipped_count: number;
     error_count: number;
@@ -394,8 +422,9 @@ export async function commitCsvImport(
       await tx.execute(
         `INSERT INTO transactions (
           id, user_id, account_id, category_id, type, amount_minor, date, merchant, note,
-          transfer_group_id, transfer_direction, is_refund, import_batch_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+          transfer_group_id, transfer_direction, is_refund, import_batch_id,
+          reconciliation_status, tags_json, reimbursement_status, reimbursement_counterparty, reimbursable_minor, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 'uncleared', ?, 'none', '', 0, ?)`,
         [
           crypto.randomUUID(),
           userId,
@@ -408,6 +437,7 @@ export async function commitCsvImport(
           row.note,
           row.type === 'expense' && row.is_refund ? 1 : 0,
           batchId,
+          JSON.stringify(row.tags ?? []),
           createdAt,
         ]
       );
@@ -473,6 +503,16 @@ export async function undoImportBatch(
   if (!batch) {
     throw new Error('Import batch not found');
   }
+
+  const batchTxRows = await db.query<{ id: string }>(
+    'SELECT id FROM transactions WHERE import_batch_id = ? AND user_id = ?',
+    [batchId, userId]
+  );
+  await deleteReceiptFilesForTransactions(
+    db,
+    userId,
+    batchTxRows.map((t) => t.id)
+  );
 
   let deletedTransactions = 0;
   await db.withTransaction(async (tx) => {

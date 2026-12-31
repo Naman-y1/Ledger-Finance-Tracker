@@ -17,6 +17,11 @@ import { createDashboardRouter } from './routes/dashboard.js';
 import { createReportsRouter } from './routes/reports.js';
 import { createImportsRouter } from './routes/imports.js';
 import { createSettingsRouter } from './routes/settings.js';
+import { createRecurringRouter } from './routes/recurring.js';
+import { createGoalsRouter } from './routes/goals.js';
+import { createFxRouter } from './routes/fx.js';
+import { createReceiptsRouter } from './routes/receipts.js';
+import { createRulesRouter } from './routes/rules.js';
 
 export interface CreateAppOptions {
   rateLimits?: Partial<AuthRateLimitConfig>;
@@ -25,7 +30,7 @@ export interface CreateAppOptions {
 export function createApp(db: DB, options: CreateAppOptions = {}) {
   const app = express();
 
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   // Prevent browser or proxy caching of private user API responses
   app.use('/api', (_req, res, next) => {
@@ -60,6 +65,11 @@ export function createApp(db: DB, options: CreateAppOptions = {}) {
   app.use('/api/reports', authGuard, createReportsRouter(db));
   app.use('/api/imports', authGuard, createImportsRouter(db));
   app.use('/api/settings', authGuard, createSettingsRouter(db));
+  app.use('/api/recurring', authGuard, createRecurringRouter(db));
+  app.use('/api/goals', authGuard, createGoalsRouter(db));
+  app.use('/api/fx', authGuard, createFxRouter(db));
+  app.use('/api/receipts', authGuard, createReceiptsRouter(db));
+  app.use('/api/rules', authGuard, createRulesRouter(db));
 
   // Serve built Vite client assets in production if dist/client exists
   const clientDist = path.resolve(process.cwd(), 'dist', 'client');

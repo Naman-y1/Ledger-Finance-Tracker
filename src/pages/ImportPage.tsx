@@ -19,7 +19,7 @@ import type {
   DateFormatOption,
   ImportBatch,
 } from '@shared/types';
-import { formatMinor } from '@shared/money';
+import { WALLET_CSV_PRESETS, type WalletCsvPreset } from '@shared/walletParser';
 import { api, ApiError } from '../lib/api';
 import {
   autoDetectMapping,
@@ -47,8 +47,15 @@ const DATE_FORMAT_OPTIONS: Array<{ value: DateFormatOption; label: string }> = [
 ];
 
 export function ImportPage() {
-  const { activeAccounts, categories, currency: workspaceCurrency, bumpRevision, revision } =
-    useLedger();
+  const {
+    activeAccounts,
+    categories,
+    currency: workspaceCurrency,
+    formatMoney,
+    formatDate,
+    bumpRevision,
+    revision,
+  } = useLedger();
   const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -203,6 +210,29 @@ export function ImportPage() {
   const duplicateRowsCount = reviewRows.filter((r) => r.is_duplicate && !r.error).length;
   const skippedRowsCount = reviewRows.filter((r) => !r.error && !r.selected).length;
 
+  const applyWalletPreset = (preset: WalletCsvPreset) => {
+    if (!parsed) return;
+    const findHeader = (target?: string) => {
+      if (!target) return '';
+      const exact = parsed.headers.find((h) => h.toLowerCase() === target.toLowerCase());
+      if (exact) return exact;
+      const partial = parsed.headers.find((h) =>
+        h.toLowerCase().includes(target.replace('.', '').toLowerCase())
+      );
+      return partial ?? '';
+    };
+    setMapping((prev) => ({
+      ...prev,
+      dateColumn: findHeader(preset.mapping.dateColumn) || prev.dateColumn,
+      merchantColumn: findHeader(preset.mapping.merchantColumn) || prev.merchantColumn,
+      amountMode: preset.mapping.amountMode ?? prev.amountMode,
+      debitColumn: findHeader(preset.mapping.debitColumn) || prev.debitColumn,
+      creditColumn: findHeader(preset.mapping.creditColumn) || prev.creditColumn,
+      dateFormat: preset.mapping.dateFormat ?? prev.dateFormat,
+    }));
+    toast.info(`Applied ${preset.label} preset`);
+  };
+
   const handleCommitImport = async () => {
     if (!accountId || selectedRows.length === 0) {
       toast.error('Select at least one valid row to import');
@@ -222,6 +252,7 @@ export function ImportPage() {
           is_refund: r.is_refund,
           amount_minor: r.amount_minor!,
           category_id: r.selectedCategoryId || null,
+          tags: r.suggested_tags ?? [],
         })),
         skipped_count: skippedRowsCount,
         error_count: errorRowsCount,
@@ -524,6 +555,26 @@ export function ImportPage() {
       {/* STEP 2: Map Columns */}
       {!commitResult && step === 2 && parsed && (
         <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[var(--shadow-sm)] space-y-6">
+          {/* Nepal Wallet / Local Bank CSV Presets */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs">
+            <span className="font-medium text-[var(--text-secondary)]">
+              Quick wallet presets:
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {WALLET_CSV_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  title={preset.description}
+                  onClick={() => applyWalletPreset(preset)}
+                  className="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
               <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
@@ -854,7 +905,7 @@ export function ImportPage() {
                         />
                       </td>
                       <td className="px-4 py-3 font-mono-num text-[var(--text-secondary)] whitespace-nowrap">
-                        {row.date ?? row.rawDate}
+                        {row.date ? formatDate(row.date) : row.rawDate}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-2">
@@ -882,10 +933,22 @@ export function ImportPage() {
                             </span>
                           )}
                         </div>
-                        {row.note && (
-                          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                            {row.note}
-                          </p>
+                        {(row.note || (row.suggested_tags && row.suggested_tags.length > 0)) && (
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            {row.suggested_tags?.map((tg) => (
+                              <span
+                                key={tg}
+                                className="rounded bg-[var(--surface-subtle)] border border-[var(--border)] px-1.5 py-0.25 text-[10px] text-[var(--text-secondary)]"
+                              >
+                                #{tg}
+                              </span>
+                            ))}
+                            {row.note && (
+                              <span className="text-[11px] text-[var(--text-muted)]">
+                                {row.note}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className="px-4 py-3">
@@ -928,7 +991,7 @@ export function ImportPage() {
                         }`}
                       >
                         {row.amount_minor !== null
-                          ? formatMinor(signed, currency, { showPlus: true })
+                          ? formatMoney(signed, currency, { showPlus: true })
                           : row.rawAmount || '—'}
                       </td>
                     </tr>

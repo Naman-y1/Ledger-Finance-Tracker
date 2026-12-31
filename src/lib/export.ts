@@ -1,5 +1,8 @@
 import type { ReportsResponse, TransactionDetail } from '@shared/types';
 import { minorToInputString } from '@shared/money';
+import { formatBsDate } from '@shared/bsCalendar';
+
+const UTF8_BOM = '\uFEFF';
 
 function escapeCsvCell(value: string | number | boolean | null | undefined): string {
   const raw = value === null || value === undefined ? '' : String(value);
@@ -25,7 +28,8 @@ function downloadBlob(content: string, filename: string, mimeType: string) {
 
 export function exportTransactionsCsv(items: TransactionDetail[], filename = 'transactions.csv') {
   const headers = [
-    'Date',
+    'Date (AD)',
+    'Date (BS)',
     'Merchant',
     'Type',
     'Direction',
@@ -33,9 +37,15 @@ export function exportTransactionsCsv(items: TransactionDetail[], filename = 'tr
     'Account',
     'Counterpart Account',
     'Category',
+    'Splits',
     'Amount',
     'Amount Minor',
     'Currency',
+    'Status',
+    'Tags',
+    'Reimbursement',
+    'Counterparty',
+    'Reimbursable Amount',
     'Note',
     'Transfer Group ID',
     'Import Batch ID',
@@ -43,23 +53,35 @@ export function exportTransactionsCsv(items: TransactionDetail[], filename = 'tr
 
   const rows = items.map((t) => [
     t.date,
+    formatBsDate(t.date, true),
     t.merchant,
     t.type,
     t.transfer_direction ?? '',
     t.is_refund ? 'true' : 'false',
     t.account_name,
     t.counterpart_account_name ?? '',
-    t.category_name ?? '',
+    t.splits.length > 0 ? 'Split' : t.category_name ?? '',
+    t.splits.length > 0
+      ? t.splits
+          .map((s) => `${s.category_name ?? 'Uncategorized'}: ${minorToInputString(s.amount_minor)}`)
+          .join(' | ')
+      : '',
     minorToInputString(t.amount_minor),
     t.amount_minor,
     t.account_currency,
+    t.reconciliation_status,
+    t.tags.join('; '),
+    t.reimbursement_status,
+    t.reimbursement_counterparty,
+    t.reimbursable_minor > 0 ? minorToInputString(t.reimbursable_minor) : '',
     t.note,
     t.transfer_group_id ?? '',
     t.import_batch_id ?? '',
   ]);
 
   const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
-  downloadBlob(csv, filename, 'text/csv;charset=utf-8');
+  // Prepend UTF-8 BOM so currency glyphs like रू open cleanly in Excel
+  downloadBlob(`${UTF8_BOM}${csv}`, filename, 'text/csv;charset=utf-8');
 }
 
 export function exportTransactionsJson(items: TransactionDetail[], filename = 'transactions.json') {
@@ -84,6 +106,21 @@ export function exportReportCsv(report: ReportsResponse, filename?: string) {
         `Income: ${minorToInputString(s.income_minor)}`,
         `Expense: ${minorToInputString(s.expense_minor)}`,
         `Net Cash Flow: ${minorToInputString(s.net_cash_flow_minor)}`,
+        report.currency,
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  for (const nw of report.net_worth_series) {
+    lines.push(
+      [
+        'Net Worth History',
+        nw.month,
+        `Assets: ${minorToInputString(nw.assets_minor)}`,
+        `Liabilities: ${minorToInputString(nw.liabilities_minor)}`,
+        `Net Worth: ${minorToInputString(nw.net_worth_minor)}`,
         report.currency,
       ]
         .map(escapeCsvCell)
@@ -122,7 +159,7 @@ export function exportReportCsv(report: ReportsResponse, filename?: string) {
   }
 
   downloadBlob(
-    lines.join('\r\n'),
+    `${UTF8_BOM}${lines.join('\r\n')}`,
     filename ?? `ledger-report-${report.month}.csv`,
     'text/csv;charset=utf-8'
   );

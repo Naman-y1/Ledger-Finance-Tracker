@@ -3,15 +3,19 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeftRight,
   BarChart3,
+  Calendar,
   Coins,
+  Hash,
   LayoutDashboard,
   LogOut,
   Menu,
   Moon,
   PieChart,
   Plus,
+  Repeat,
   Shield,
   Sun,
+  Target,
   Upload,
   Wallet,
   X,
@@ -29,6 +33,8 @@ const NAV_ITEMS = [
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, end: false },
   { to: '/accounts', label: 'Accounts', icon: Wallet, end: false },
   { to: '/budgets', label: 'Budgets', icon: PieChart, end: false },
+  { to: '/recurring', label: 'Recurring', icon: Repeat, end: false },
+  { to: '/goals', label: 'Goals', icon: Target, end: false },
   { to: '/reports', label: 'Reports', icon: BarChart3, end: false },
   { to: '/import', label: 'Import', icon: Upload, end: false },
 ];
@@ -36,7 +42,16 @@ const NAV_ITEMS = [
 export function Layout({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
-  const { openAddTransaction, currency, setCurrency, updatingCurrency } = useLedger();
+  const {
+    openAddTransaction,
+    currency,
+    setCurrency,
+    calendarSystem,
+    setCalendarSystem,
+    numberFormat,
+    setNumberFormat,
+    updatingCurrency,
+  } = useLedger();
   const toast = useToast();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
@@ -105,7 +120,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Navigation list */}
-      <nav className="flex-1 px-3 py-2 space-y-0.5" aria-label="Primary navigation">
+      <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-0.5" aria-label="Primary navigation">
         {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
@@ -129,11 +144,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </nav>
 
       {/* Footer controls */}
-      <div className="border-t border-[var(--border)] p-3 space-y-2">
-        <label className="flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-sm text-[var(--text-secondary)]">
-          <span className="flex items-center gap-2.5 shrink-0">
-            <span className="flex w-5 items-center justify-center">
-              <Coins className="h-4 w-4" strokeWidth={1.6} />
+      <div className="border-t border-[var(--border)] p-3 space-y-1.5">
+        <label className="flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-xs text-[var(--text-secondary)]">
+          <span className="flex items-center gap-2 shrink-0">
+            <span className="flex w-4 items-center justify-center">
+              <Coins className="h-3.5 w-3.5" strokeWidth={1.6} />
             </span>
             <span>Currency</span>
           </span>
@@ -142,7 +157,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             disabled={updatingCurrency}
             onChange={(e) => void setCurrency(e.target.value as SupportedCurrency)}
             aria-label="Choose currency"
-            className="font-mono-num h-7 rounded-md border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
+            className="font-mono-num h-6 rounded-md border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
           >
             {SUPPORTED_CURRENCIES.map((c) => (
               <option key={c.code} value={c.code}>
@@ -152,39 +167,91 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </select>
         </label>
 
+        {/* Calendar AD / BS toggle */}
+        <div className="flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-xs text-[var(--text-secondary)]">
+          <span className="flex items-center gap-2 shrink-0">
+            <span className="flex w-4 items-center justify-center">
+              <Calendar className="h-3.5 w-3.5" strokeWidth={1.6} />
+            </span>
+            <span>Calendar</span>
+          </span>
+          <div className="inline-flex rounded-md border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-0.5">
+            {(['ad', 'bs'] as const).map((cal) => (
+              <button
+                key={cal}
+                type="button"
+                disabled={updatingCurrency}
+                onClick={() => void setCalendarSystem(cal)}
+                className={`rounded px-2 py-0.5 font-mono-num text-[11px] font-medium transition-colors ${
+                  calendarSystem === cal
+                    ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {cal.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Lakh/Crore vs Standard number grouping */}
+        <div className="flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-xs text-[var(--text-secondary)]">
+          <span className="flex items-center gap-2 shrink-0">
+            <span className="flex w-4 items-center justify-center">
+              <Hash className="h-3.5 w-3.5" strokeWidth={1.6} />
+            </span>
+            <span>Format</span>
+          </span>
+          <div className="inline-flex rounded-md border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-0.5">
+            <button
+              type="button"
+              disabled={updatingCurrency}
+              onClick={() => void setNumberFormat('standard')}
+              title="International grouping (125,000.00)"
+              className={`rounded px-1.5 py-0.5 font-mono-num text-[11px] font-medium transition-colors ${
+                numberFormat === 'standard'
+                  ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              100k
+            </button>
+            <button
+              type="button"
+              disabled={updatingCurrency}
+              onClick={() => void setNumberFormat('south_asian')}
+              title="Nepali / South Asian Lakh & Crore grouping (1,25,000.00)"
+              className={`rounded px-1.5 py-0.5 font-mono-num text-[11px] font-medium transition-colors ${
+                numberFormat === 'south_asian'
+                  ? 'bg-[var(--surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Lakh
+            </button>
+          </div>
+        </div>
+
         <button
           type="button"
           onClick={toggleTheme}
-          className="flex h-9 w-full items-center justify-between rounded-lg px-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          className="flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           aria-label="Toggle color theme"
         >
-          <span className="flex items-center gap-2.5">
-            <span className="flex w-5 items-center justify-center">
+          <span className="flex items-center gap-2">
+            <span className="flex w-4 items-center justify-center">
               {theme === 'dark' ? (
-                <Sun className="h-4 w-4" strokeWidth={1.6} />
+                <Sun className="h-3.5 w-3.5" strokeWidth={1.6} />
               ) : (
-                <Moon className="h-4 w-4" strokeWidth={1.6} />
+                <Moon className="h-3.5 w-3.5" strokeWidth={1.6} />
               )}
             </span>
             <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
           </span>
         </button>
 
-        <div className="flex items-center justify-between px-2.5 pt-1 text-xs text-[var(--text-muted)]">
-          <span>Quick entry</span>
-          <span className="inline-flex items-center gap-1 font-mono-num">
-            <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px]">
-              N
-            </kbd>
-            <span>or</span>
-            <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px]">
-              ⌘K
-            </kbd>
-          </span>
-        </div>
-
         {user && (
-          <div className="mt-2 pt-2 border-t border-[var(--border)] flex items-center justify-between gap-2 px-1.5">
+          <div className="mt-1.5 pt-2 border-t border-[var(--border)] flex items-center justify-between gap-2 px-1">
             <button
               type="button"
               onClick={() => {
@@ -198,6 +265,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <span className="truncate font-medium text-[var(--text-primary)]">
                 @{user.username}
               </span>
+              {user.totp_enabled && (
+                <span className="rounded bg-[var(--positive-bg)] px-1 py-0.5 font-mono-num text-[9px] font-medium text-[var(--positive)]">
+                  2FA
+                </span>
+              )}
             </button>
             <button
               type="button"

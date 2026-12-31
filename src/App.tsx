@@ -13,6 +13,8 @@ import { DashboardPage } from './pages/DashboardPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { AccountsPage } from './pages/AccountsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
+import { RecurringPage } from './pages/RecurringPage';
+import { GoalsPage } from './pages/GoalsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { ImportPage } from './pages/ImportPage';
 
@@ -100,6 +102,22 @@ export function App() {
                 element={
                   <ProtectedShell>
                     <BudgetsPage />
+                  </ProtectedShell>
+                }
+              />
+              <Route
+                path="/recurring"
+                element={
+                  <ProtectedShell>
+                    <RecurringPage />
+                  </ProtectedShell>
+                }
+              />
+              <Route
+                path="/goals"
+                element={
+                  <ProtectedShell>
+                    <GoalsPage />
                   </ProtectedShell>
                 }
               />

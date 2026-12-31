@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Archive,
   ArchiveRestore,
+  ArrowRightLeft,
   ArrowUpRight,
   Pencil,
   Plus,
@@ -12,7 +13,6 @@ import {
 import type { AccountType, AccountWithBalance } from '@shared/types';
 import {
   SUPPORTED_CURRENCIES,
-  formatMinor,
   minorToInputString,
   parseSignedMoneyToMinor,
 } from '@shared/money';
@@ -24,6 +24,7 @@ import { Modal } from '../components/ui/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { SkeletonBox } from '../components/ui/Skeleton';
 import { CategoryManagerModal } from '../components/CategoryManagerModal';
+import { FxRatesModal } from '../components/FxRatesModal';
 
 const ACCOUNT_TYPES: Array<{ value: AccountType; label: string }> = [
   { value: 'bank', label: 'Bank checking' },
@@ -33,11 +34,18 @@ const ACCOUNT_TYPES: Array<{ value: AccountType; label: string }> = [
 ];
 
 export function AccountsPage() {
-  const { accounts, currency: workspaceCurrency, loadingMeta, bumpRevision } = useLedger();
+  const {
+    accounts,
+    currency: workspaceCurrency,
+    formatMoney,
+    loadingMeta,
+    bumpRevision,
+  } = useLedger();
   const toast = useToast();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [catModalOpen, setCatModalOpen] = useState(false);
+  const [fxModalOpen, setFxModalOpen] = useState(false);
   const [editing, setEditing] = useState<AccountWithBalance | null>(null);
 
   const [name, setName] = useState('');
@@ -166,10 +174,18 @@ export function AccountsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setCatModalOpen(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 text-sm font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            onClick={() => setFxModalOpen(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
           >
-            <Tags className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.6} />
+            <ArrowRightLeft className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
+            <span>FX rates</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCatModalOpen(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+          >
+            <Tags className="h-3.5 w-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
             <span>Categories</span>
           </button>
           <button
@@ -187,7 +203,7 @@ export function AccountsPage() {
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-sm)] flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[var(--text-secondary)]">
-            Active net balance ({activeAccounts.length}{' '}
+            Active balances by currency ({activeAccounts.length}{' '}
             {activeAccounts.length === 1 ? 'account' : 'accounts'})
           </p>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-4">
@@ -197,18 +213,18 @@ export function AccountsPage() {
                   key={cur}
                   className="font-mono-num text-2xl font-semibold tracking-tight text-[var(--text-primary)]"
                 >
-                  {formatMinor(total, cur)}
+                  {formatMoney(total, cur)}
                 </span>
               ))
             ) : (
               <span className="font-mono-num text-2xl font-semibold text-[var(--text-muted)]">
-                {formatMinor(0, workspaceCurrency)}
+                {formatMoney(0, workspaceCurrency)}
               </span>
             )}
           </div>
         </div>
         <p className="text-xs text-[var(--text-muted)]">
-          Archived accounts are excluded from total net balance
+          Foreign currencies convert into {workspaceCurrency} on Dashboard & Reports via FX snapshots
         </p>
       </div>
 
@@ -273,7 +289,7 @@ export function AccountsPage() {
                         : 'text-[var(--text-primary)]'
                     }`}
                   >
-                    {formatMinor(acc.live_balance_minor, acc.currency)}
+                    {formatMoney(acc.live_balance_minor, acc.currency)}
                   </p>
                 </div>
 
@@ -281,7 +297,7 @@ export function AccountsPage() {
                   <span>
                     Opening{' '}
                     <span className="font-mono-num text-[var(--text-secondary)]">
-                      {formatMinor(acc.initial_balance_minor, acc.currency)}
+                      {formatMoney(acc.initial_balance_minor, acc.currency)}
                     </span>
                   </span>
                   <Link
@@ -356,7 +372,7 @@ export function AccountsPage() {
                 </div>
                 <div className="flex items-center gap-4">
                   <span className="font-mono-num text-sm text-[var(--text-secondary)]">
-                    {formatMinor(acc.live_balance_minor, acc.currency)}
+                    {formatMoney(acc.live_balance_minor, acc.currency)}
                   </span>
                   <button
                     type="button"
@@ -391,7 +407,7 @@ export function AccountsPage() {
               placeholder="Main Checking"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text-primary)]"
             />
           </div>
 
@@ -441,7 +457,7 @@ export function AccountsPage() {
               value={initialBalance}
               onChange={(e) => setInitialBalance(e.target.value)}
               placeholder="0.00"
-              className="font-mono-num w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="font-mono-num w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text-primary)]"
             />
           </div>
 
@@ -471,6 +487,7 @@ export function AccountsPage() {
       </Modal>
 
       <CategoryManagerModal open={catModalOpen} onClose={() => setCatModalOpen(false)} />
+      <FxRatesModal open={fxModalOpen} onClose={() => setFxModalOpen(false)} />
     </div>
   );
 }

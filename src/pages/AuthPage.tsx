@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, KeyRound, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { ArrowLeft, KeyRound, Moon, ShieldCheck, Smartphone, Sun } from 'lucide-react';
 import type { SupportedCurrency } from '@shared/types';
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '@shared/money';
 import { useAuth } from '../lib/authContext';
@@ -11,7 +11,7 @@ import { ApiError } from '../lib/api';
 type AuthMode = 'login' | 'signup' | 'reset';
 
 export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) {
-  const { login, signup, resetPassword } = useAuth();
+  const { login, verify2faLogin, signup, resetPassword } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const toast = useToast();
   const navigate = useNavigate();
@@ -28,9 +28,15 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // 2FA challenge step
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [twoFaCode, setTwoFaCode] = useState('');
+
   useEffect(() => {
     setMode(initialMode);
     setError('');
+    setChallengeToken(null);
+    setTwoFaCode('');
   }, [initialMode]);
 
   const switchMode = (next: AuthMode) => {
@@ -39,10 +45,33 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
     setPassword('');
     setConfirmPassword('');
     setRecoveryCode('');
+    setChallengeToken(null);
+    setTwoFaCode('');
     const targetPath =
       next === 'login' ? '/login' : next === 'signup' ? '/signup' : '/reset-password';
     if (location.pathname !== targetPath) {
       navigate(targetPath, { replace: true, state: location.state });
+    }
+  };
+
+  const handle2faSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!challengeToken) return;
+    if (!twoFaCode.trim()) {
+      setError('Enter your 6-digit authenticator code or a one-time recovery code');
+      return;
+    }
+
+    setError('');
+    setSubmitting(true);
+    try {
+      const res = await verify2faLogin(challengeToken, twoFaCode.trim());
+      toast.success(res.usedRecoveryCode ? 'Signed in using one-time recovery code' : 'Signed in');
+      navigate(redirectTarget, { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Two-factor verification failed');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -84,7 +113,12 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        await login(username.trim(), password);
+        const res = await login(username.trim(), password);
+        if (res.requires2fa && res.challengeToken) {
+          setChallengeToken(res.challengeToken);
+          setTwoFaCode('');
+          return;
+        }
         toast.success('Signed in');
       } else if (mode === 'signup') {
         await signup(username.trim(), password, currency);
@@ -139,176 +173,241 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
 
       <div className="mx-auto w-full max-w-md flex-1 flex flex-col justify-center">
         <div className="animate-fade-rise rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-6 sm:p-7 shadow-[var(--shadow-sm)] space-y-6">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-              {mode === 'login'
-                ? 'Sign in to your ledger'
-                : mode === 'signup'
-                  ? 'Create a private account'
-                  : 'Reset password with recovery code'}
-            </h1>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">
-              {mode === 'login'
-                ? 'Accounts, budgets, and transactions are isolated per user'
-                : mode === 'signup'
-                  ? 'Starts with default categories and an empty tracker'
-                  : 'Enter one of the one-time codes saved during signup'}
-            </p>
-          </div>
-
-          {mode !== 'reset' && (
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-1">
-              <button
-                type="button"
-                onClick={() => switchMode('login')}
-                className={`h-8 rounded-md text-sm font-medium transition-colors ${
-                  mode === 'login'
-                    ? 'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border)] shadow-[var(--shadow-sm)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                onClick={() => switchMode('signup')}
-                className={`h-8 rounded-md text-sm font-medium transition-colors ${
-                  mode === 'signup'
-                    ? 'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border)] shadow-[var(--shadow-sm)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                Sign up
-              </button>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                Username
-              </label>
-              <input
-                type="text"
-                autoFocus
-                autoComplete="username"
-                placeholder="yourname"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-              />
-            </div>
-
-            {mode === 'reset' && (
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                  One-time recovery code
-                </label>
-                <input
-                  type="text"
-                  placeholder="XXXX-XXXX-XXXX-XXXX"
-                  value={recoveryCode}
-                  onChange={(e) => setRecoveryCode(e.target.value)}
-                  className="font-mono-num h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                />
+          {challengeToken ? (
+            <>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-secondary)]">
+                  <Smartphone className="h-4 w-4" strokeWidth={1.6} />
+                  <span>Two-factor verification</span>
+                </div>
+                <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+                  Enter authenticator code
+                </h1>
+                <p className="text-sm text-[var(--text-secondary)]">
+                  Open your authenticator app for @{username.trim()} or enter one of your saved
+                  recovery codes
+                </p>
               </div>
-            )}
 
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                {mode === 'reset' ? 'New password' : 'Password'}
-              </label>
-              <input
-                type="password"
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                placeholder={mode === 'login' ? 'Enter password' : 'Minimum 8 characters'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-              />
-            </div>
+              <form onSubmit={handle2faSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                    6-digit code or recovery code
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    autoComplete="one-time-code"
+                    placeholder="123456 or XXXX-XXXX-XXXX-XXXX"
+                    value={twoFaCode}
+                    onChange={(e) => setTwoFaCode(e.target.value)}
+                    className="font-mono-num h-11 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-base tracking-widest text-[var(--text-primary)] placeholder:tracking-normal placeholder:text-sm placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  />
+                </div>
 
-            {(mode === 'signup' || mode === 'reset') && (
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                  Confirm password
-                </label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="Re-enter password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                />
-              </div>
-            )}
+                {error && (
+                  <p className="rounded-lg bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]">
+                    {error}
+                  </p>
+                )}
 
-            {mode === 'signup' && (
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                  Default currency
-                </label>
-                <select
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value as SupportedCurrency)}
-                  className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)]"
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="h-10 w-full rounded-lg bg-[var(--btn-primary-bg)] text-sm font-medium text-[var(--btn-primary-text)] transition-colors hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
                 >
-                  {SUPPORTED_CURRENCIES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code} — {c.name} ({c.symbol})
-                    </option>
-                  ))}
-                </select>
+                  {submitting ? 'Verifying...' : 'Verify and sign in'}
+                </button>
+              </form>
+
+              <div className="border-t border-[var(--border)] pt-4 flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChallengeToken(null);
+                    setTwoFaCode('');
+                    setError('');
+                  }}
+                  className="font-medium text-[var(--text-primary)] hover:underline"
+                >
+                  Back to password
+                </button>
               </div>
-            )}
+            </>
+          ) : (
+            <>
+              <div>
+                <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+                  {mode === 'login'
+                    ? 'Sign in to your ledger'
+                    : mode === 'signup'
+                      ? 'Create a private account'
+                      : 'Reset password with recovery code'}
+                </h1>
+                <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                  {mode === 'login'
+                    ? 'Accounts, budgets, and transactions are isolated per user'
+                    : mode === 'signup'
+                      ? 'Starts with default categories and an empty tracker'
+                      : 'Enter one of the one-time codes saved during signup'}
+                </p>
+              </div>
 
-            {error && (
-              <p className="rounded-lg bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]">
-                {error}
-              </p>
-            )}
+              {mode !== 'reset' && (
+                <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className={`h-8 rounded-md text-sm font-medium transition-colors ${
+                      mode === 'login'
+                        ? 'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border)] shadow-[var(--shadow-sm)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signup')}
+                    className={`h-8 rounded-md text-sm font-medium transition-colors ${
+                      mode === 'signup'
+                        ? 'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border)] shadow-[var(--shadow-sm)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Sign up
+                  </button>
+                </div>
+              )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="h-10 w-full rounded-lg bg-[var(--btn-primary-bg)] text-sm font-medium text-[var(--btn-primary-text)] transition-colors hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
-            >
-              {submitting
-                ? 'Please wait...'
-                : mode === 'login'
-                  ? 'Sign in'
-                  : mode === 'signup'
-                    ? 'Create account'
-                    : 'Reset password & sign in'}
-            </button>
-          </form>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                    Username
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    autoComplete="username"
+                    placeholder="yourname"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  />
+                </div>
 
-          <div className="border-t border-[var(--border)] pt-4 flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            {mode === 'reset' ? (
-              <button
-                type="button"
-                onClick={() => switchMode('login')}
-                className="font-medium text-[var(--text-primary)] hover:underline"
-              >
-                Back to sign in
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => switchMode('reset')}
-                className="inline-flex items-center gap-1.5 hover:text-[var(--text-primary)]"
-              >
-                <KeyRound className="h-3.5 w-3.5" strokeWidth={1.6} />
-                <span>Forgot password? Use recovery code</span>
-              </button>
-            )}
-          </div>
+                {mode === 'reset' && (
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                      One-time recovery code
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="XXXX-XXXX-XXXX-XXXX"
+                      value={recoveryCode}
+                      onChange={(e) => setRecoveryCode(e.target.value)}
+                      className="font-mono-num h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                    {mode === 'reset' ? 'New password' : 'Password'}
+                  </label>
+                  <input
+                    type="password"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    placeholder={mode === 'login' ? 'Enter password' : 'Minimum 8 characters'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  />
+                </div>
+
+                {(mode === 'signup' || mode === 'reset') && (
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                      Confirm password
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="Re-enter password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    />
+                  </div>
+                )}
+
+                {mode === 'signup' && (
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                      Default currency
+                    </label>
+                    <select
+                      value={currency}
+                      onChange={(e) => setCurrency(e.target.value as SupportedCurrency)}
+                      className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)]"
+                    >
+                      {SUPPORTED_CURRENCIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.code} — {c.name} ({c.symbol})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {error && (
+                  <p className="rounded-lg bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]">
+                    {error}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="h-10 w-full rounded-lg bg-[var(--btn-primary-bg)] text-sm font-medium text-[var(--btn-primary-text)] transition-colors hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
+                >
+                  {submitting
+                    ? 'Please wait...'
+                    : mode === 'login'
+                      ? 'Sign in'
+                      : mode === 'signup'
+                        ? 'Create account'
+                        : 'Reset password & sign in'}
+                </button>
+              </form>
+
+              <div className="border-t border-[var(--border)] pt-4 flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                {mode === 'reset' ? (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className="font-medium text-[var(--text-primary)] hover:underline"
+                  >
+                    Back to sign in
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('reset')}
+                    className="inline-flex items-center gap-1.5 hover:text-[var(--text-primary)]"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" strokeWidth={1.6} />
+                    <span>Forgot password? Use recovery code</span>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         <p className="mt-5 flex items-center justify-center gap-1.5 text-xs text-[var(--text-muted)]">
           <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.6} />
-          <span>Passwords hashed with scrypt · httpOnly SameSite=Strict sessions</span>
+          <span>Passwords hashed with scrypt · httpOnly SameSite=Strict sessions · Optional TOTP 2FA</span>
         </p>
       </div>
     </div>
