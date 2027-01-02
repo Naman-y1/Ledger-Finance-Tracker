@@ -340,7 +340,12 @@ beforeAll(async () => {
   const signupRes = await fetch(`${baseUrl}/api/auth/signup`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'importer', password: 'StrongPassword123!', currency: 'NPR' }),
+    body: JSON.stringify({
+      username: 'importer',
+      email: 'importer@example.com',
+      password: 'StrongPassword123!',
+      currency: 'NPR',
+    }),
   });
   expect(signupRes.status).toBe(201);
   cookie = extractCookie(signupRes);

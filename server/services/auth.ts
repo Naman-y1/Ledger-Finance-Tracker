@@ -193,13 +193,15 @@ async function getAuthUserRecord(db: DB, userId: string): Promise<AuthUser | nul
   const row = await db.queryOne<{
     id: string;
     username: string;
+    email: string | null;
     created_at: string;
     totp_enabled: number;
-  }>('SELECT id, username, created_at, totp_enabled FROM users WHERE id = ?', [userId]);
+  }>('SELECT id, username, email, created_at, totp_enabled FROM users WHERE id = ?', [userId]);
   if (!row) return null;
   return {
     id: row.id,
     username: row.username,
+    email: row.email ?? null,
     created_at: row.created_at,
     remaining_recovery_codes: await countUnusedRecoveryCodes(db, row.id),
     totp_enabled: Number(row.totp_enabled) === 1,
@@ -250,10 +252,11 @@ export async function lookupSession(db: DB, rawToken: string): Promise<AuthUser 
     expires_at: string;
     last_seen_at: string;
     username: string;
+    email: string | null;
     created_at: string;
     totp_enabled: number;
   }>(
-    `SELECT s.token_hash, s.id, s.user_id, s.expires_at, s.last_seen_at, u.username, u.created_at, u.totp_enabled
+    `SELECT s.token_hash, s.id, s.user_id, s.expires_at, s.last_seen_at, u.username, u.email, u.created_at, u.totp_enabled
      FROM sessions s
      INNER JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ?`,
@@ -288,6 +291,7 @@ export async function lookupSession(db: DB, rawToken: string): Promise<AuthUser 
   return {
     id: row.user_id,
     username: row.username,
+    email: row.email ?? null,
     created_at: row.created_at,
     remaining_recovery_codes: await countUnusedRecoveryCodes(db, row.user_id),
     totp_enabled: Number(row.totp_enabled) === 1,
@@ -406,18 +410,28 @@ async function consumeRecoveryCode(db: DB, userId: string, rawCode: string): Pro
 
 export async function signupUser(
   db: DB,
-  params: { username: string; password: string; currency: SupportedCurrency },
+  params: { username: string; email: string; password: string; currency: SupportedCurrency },
   meta?: Partial<RequestClientMeta>
 ): Promise<{ user: AuthUser; token: string; recoveryCodes: string[] }> {
   const cleanUsername = params.username.trim();
   const usernameLower = cleanUsername.toLowerCase();
+  const cleanEmail = params.email.trim();
+  const emailLower = cleanEmail.toLowerCase();
 
-  const existing = await db.queryOne<{ id: string }>(
+  const existingUsername = await db.queryOne<{ id: string }>(
     'SELECT id FROM users WHERE username_lower = ?',
     [usernameLower]
   );
-  if (existing) {
+  if (existingUsername) {
     throw new AuthError(409, 'Username is already taken');
+  }
+
+  const existingEmail = await db.queryOne<{ id: string }>(
+    'SELECT id FROM users WHERE email_lower = ?',
+    [emailLower]
+  );
+  if (existingEmail) {
+    throw new AuthError(409, 'An account with this email already exists');
   }
 
   const passwordHash = await hashSecret(params.password);
@@ -430,9 +444,9 @@ export async function signupUser(
   try {
     await db.withTransaction(async (tx) => {
       await tx.execute(
-        `INSERT INTO users (id, username, username_lower, password_hash, totp_secret, totp_pending_secret, totp_enabled, created_at)
-         VALUES (?, ?, ?, ?, NULL, NULL, 0, ?)`,
-        [userId, cleanUsername, usernameLower, passwordHash, createdAt]
+        `INSERT INTO users (id, username, username_lower, email, email_lower, password_hash, totp_secret, totp_pending_secret, totp_enabled, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?)`,
+        [userId, cleanUsername, usernameLower, cleanEmail, emailLower, passwordHash, createdAt]
       );
 
       await tx.execute(
@@ -456,6 +470,9 @@ export async function signupUser(
     const msg = err instanceof Error ? err.message : '';
     const code = (err as { code?: string })?.code;
     if (code === 'ER_DUP_ENTRY' || msg.includes('UNIQUE') || msg.includes('Duplicate')) {
+      if (msg.toLowerCase().includes('email')) {
+        throw new AuthError(409, 'An account with this email already exists');
+      }
       throw new AuthError(409, 'Username is already taken');
     }
     throw err;
@@ -471,6 +488,7 @@ export async function signupUser(
   const user: AuthUser = {
     id: userId,
     username: cleanUsername,
+    email: cleanEmail,
     created_at: createdAt,
     remaining_recovery_codes: recoveryPairs.length,
     totp_enabled: false,
@@ -485,27 +503,31 @@ export async function signupUser(
 
 export async function loginUser(
   db: DB,
-  params: { username: string; password: string },
+  params: { identifier: string; password: string },
   meta?: Partial<RequestClientMeta>
 ): Promise<
   | { requires2fa: false; user: AuthUser; token: string }
   | { requires2fa: true; challengeToken: string }
 > {
-  const usernameLower = params.username.trim().toLowerCase();
+  const identLower = params.identifier.trim().toLowerCase();
+  const byEmail = identLower.includes('@');
   const row = await db.queryOne<{
     id: string;
     username: string;
+    email: string | null;
     password_hash: string;
     totp_enabled: number;
     created_at: string;
   }>(
-    'SELECT id, username, password_hash, totp_enabled, created_at FROM users WHERE username_lower = ?',
-    [usernameLower]
+    byEmail
+      ? 'SELECT id, username, email, password_hash, totp_enabled, created_at FROM users WHERE email_lower = ?'
+      : 'SELECT id, username, email, password_hash, totp_enabled, created_at FROM users WHERE username_lower = ?',
+    [identLower]
   );
 
   if (!row) {
     await verifySecret(params.password, DUMMY_HASH);
-    throw new AuthError(401, 'Invalid username or password');
+    throw new AuthError(401, 'Invalid email/username or password');
   }
 
   const ok = await verifySecret(params.password, row.password_hash);
@@ -516,7 +538,7 @@ export async function loginUser(
       meta,
       detail: 'Incorrect password',
     });
-    throw new AuthError(401, 'Invalid username or password');
+    throw new AuthError(401, 'Invalid email/username or password');
   }
 
   await pruneExpiredSessions(db);
@@ -552,6 +574,7 @@ export async function loginUser(
     user: {
       id: row.id,
       username: row.username,
+      email: row.email ?? null,
       created_at: row.created_at,
       remaining_recovery_codes: await countUnusedRecoveryCodes(db, row.id),
       totp_enabled: false,
@@ -831,22 +854,81 @@ export async function changeUserPassword(
   return { user, token: newToken };
 }
 
+export async function addUserEmail(
+  db: DB,
+  userId: string,
+  email: string,
+  meta?: Partial<RequestClientMeta>
+): Promise<AuthUser> {
+  const row = await db.queryOne<{ id: string; email: string | null }>(
+    'SELECT id, email FROM users WHERE id = ?',
+    [userId]
+  );
+  if (!row) throw new AuthError(404, 'Account not found');
+  if (row.email && row.email.trim() !== '') {
+    throw new AuthError(409, 'An email address is already linked to this account');
+  }
+
+  const cleanEmail = email.trim();
+  const emailLower = cleanEmail.toLowerCase();
+
+  const existing = await db.queryOne<{ id: string }>(
+    'SELECT id FROM users WHERE email_lower = ? AND id != ?',
+    [emailLower, userId]
+  );
+  if (existing) {
+    throw new AuthError(409, 'An account with this email already exists');
+  }
+
+  try {
+    const updateRes = await db.execute(
+      "UPDATE users SET email = ?, email_lower = ? WHERE id = ? AND (email IS NULL OR email = '')",
+      [cleanEmail, emailLower, userId]
+    );
+    if (updateRes.affectedRows !== 1) {
+      throw new AuthError(409, 'An email address is already linked to this account');
+    }
+  } catch (err) {
+    if (err instanceof AuthError) throw err;
+    const msg = err instanceof Error ? err.message : '';
+    const code = (err as { code?: string })?.code;
+    if (code === 'ER_DUP_ENTRY' || msg.includes('UNIQUE') || msg.includes('Duplicate')) {
+      throw new AuthError(409, 'An account with this email already exists');
+    }
+    throw err;
+  }
+
+  await recordAuditLog(db, {
+    userId,
+    eventType: 'email_added',
+    meta,
+    detail: 'Added account email address',
+  });
+
+  const user = await getAuthUserRecord(db, userId);
+  if (!user) throw new AuthError(404, 'Account not found');
+  return user;
+}
+
 export async function resetPasswordWithRecoveryCode(
   db: DB,
-  params: { username: string; recoveryCode: string; newPassword: string },
+  params: { identifier: string; recoveryCode: string; newPassword: string },
   meta?: Partial<RequestClientMeta>
 ): Promise<{ user: AuthUser; token: string }> {
-  const usernameLower = params.username.trim().toLowerCase();
+  const identLower = params.identifier.trim().toLowerCase();
+  const byEmail = identLower.includes('@');
   const normalizedInput = normalizeRecoveryCode(params.recoveryCode);
 
   const userRow = await db.queryOne<{ id: string; username: string; created_at: string }>(
-    'SELECT id, username, created_at FROM users WHERE username_lower = ?',
-    [usernameLower]
+    byEmail
+      ? 'SELECT id, username, created_at FROM users WHERE email_lower = ?'
+      : 'SELECT id, username, created_at FROM users WHERE username_lower = ?',
+    [identLower]
   );
 
   if (!userRow) {
     await verifySecret(normalizedInput, DUMMY_HASH);
-    throw new AuthError(401, 'Invalid username or recovery code');
+    throw new AuthError(401, 'Invalid email/username or recovery code');
   }
 
   const unusedCodes = await db.query<{ id: string; code_hash: string }>(
@@ -869,7 +951,7 @@ export async function resetPasswordWithRecoveryCode(
       meta,
       detail: 'Invalid recovery code submitted',
     });
-    throw new AuthError(401, 'Invalid username or recovery code');
+    throw new AuthError(401, 'Invalid email/username or recovery code');
   }
 
   const nextHash = await hashSecret(params.newPassword);

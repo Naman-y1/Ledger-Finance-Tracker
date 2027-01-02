@@ -33,6 +33,17 @@ export const usernameSchema = z
     'Username may only contain letters, numbers, dots, hyphens, and underscores'
   );
 
+export const emailSchema = z
+  .string()
+  .trim()
+  .min(3, 'Email address is required')
+  .max(254, 'Email address is too long')
+  .email('Enter a valid email address');
+
+export const addEmailSchema = z.object({
+  email: emailSchema,
+});
+
 export const passwordSchema = z
   .string()
   .min(8, 'Password must be at least 8 characters')
@@ -40,6 +51,7 @@ export const passwordSchema = z
 
 export const signupSchema = z.object({
   username: usernameSchema,
+  email: emailSchema,
   password: passwordSchema,
   currency: z
     .enum(['NPR', 'USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY'])
@@ -47,21 +59,54 @@ export const signupSchema = z.object({
     .default('NPR'),
 });
 
-export const loginSchema = z.object({
-  username: z.string().trim().min(1, 'Username is required').max(64),
-  password: z.string().min(1, 'Password is required').max(128),
-});
+export const loginSchema = z
+  .object({
+    identifier: z.string().trim().max(254).optional(),
+    username: z.string().trim().max(254).optional(),
+    password: z.string().min(1, 'Password is required').max(128),
+  })
+  .superRefine((data, ctx) => {
+    const value = (data.identifier || data.username || '').trim();
+    if (!value) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identifier'],
+        message: 'Email or username is required',
+      });
+    }
+  })
+  .transform((data) => ({
+    identifier: (data.identifier || data.username || '').trim(),
+    password: data.password,
+  }));
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required').max(128),
   newPassword: passwordSchema,
 });
 
-export const resetPasswordSchema = z.object({
-  username: z.string().trim().min(1, 'Username is required').max(64),
-  recoveryCode: z.string().trim().min(4, 'Recovery code is required').max(64),
-  newPassword: passwordSchema,
-});
+export const resetPasswordSchema = z
+  .object({
+    identifier: z.string().trim().max(254).optional(),
+    username: z.string().trim().max(254).optional(),
+    recoveryCode: z.string().trim().min(4, 'Recovery code is required').max(64),
+    newPassword: passwordSchema,
+  })
+  .superRefine((data, ctx) => {
+    const value = (data.identifier || data.username || '').trim();
+    if (!value) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identifier'],
+        message: 'Email or username is required',
+      });
+    }
+  })
+  .transform((data) => ({
+    identifier: (data.identifier || data.username || '').trim(),
+    recoveryCode: data.recoveryCode,
+    newPassword: data.newPassword,
+  }));
 
 export const passwordConfirmSchema = z.object({
   password: z.string().min(1, 'Password is required').max(128),

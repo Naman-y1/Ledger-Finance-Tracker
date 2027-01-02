@@ -191,7 +191,11 @@ describe('Security Audit Regression Tests (F-01 through F-12)', () => {
     const signup = await reqRaw('/api/auth/signup', {
       method: 'POST',
       headers: { 'X-Forwarded-For': '203.0.113.77' },
-      body: { username: 'sec_2fa_user', password: 'StrongPassword1!' },
+      body: {
+        username: 'sec_2fa_user',
+        email: 'sec_2fa_user@example.com',
+        password: 'StrongPassword1!',
+      },
     });
     expect(signup.status).toBe(201);
     const oldCookie = signup.cookie;
@@ -239,7 +243,11 @@ describe('Security Audit Regression Tests (F-01 through F-12)', () => {
     // Verify F-02: 5 failed 2FA attempts lock out and delete the challenge
     const loginCh1 = await reqRaw('/api/auth/login', {
       method: 'POST',
-      body: { username: 'sec_2fa_user', password: 'StrongPassword1!' },
+      body: {
+        username: 'sec_2fa_user',
+        email: 'sec_2fa_user@example.com',
+        password: 'StrongPassword1!',
+      },
     });
     const challenge1 = (loginCh1.data as { challenge_token: string }).challenge_token;
     for (let i = 0; i < 5; i++) {
@@ -260,7 +268,11 @@ describe('Security Audit Regression Tests (F-01 through F-12)', () => {
     // Verify F-02: TOTP code replay protection within the same 30s step
     const loginCh2 = await reqRaw('/api/auth/login', {
       method: 'POST',
-      body: { username: 'sec_2fa_user', password: 'StrongPassword1!' },
+      body: {
+        username: 'sec_2fa_user',
+        email: 'sec_2fa_user@example.com',
+        password: 'StrongPassword1!',
+      },
     });
     const stepZeroCode = generateTotpCode(secret, nowMs);
     const firstUse = await reqRaw('/api/auth/login/2fa', {
@@ -274,7 +286,11 @@ describe('Security Audit Regression Tests (F-01 through F-12)', () => {
 
     const loginCh3 = await reqRaw('/api/auth/login', {
       method: 'POST',
-      body: { username: 'sec_2fa_user', password: 'StrongPassword1!' },
+      body: {
+        username: 'sec_2fa_user',
+        email: 'sec_2fa_user@example.com',
+        password: 'StrongPassword1!',
+      },
     });
     const replayAttempt = await reqRaw('/api/auth/login/2fa', {
       method: 'POST',
@@ -365,7 +381,11 @@ describe('Security Audit Regression Tests (F-01 through F-12)', () => {
   it('F-05: serves PDF receipts with sandbox CSP + attachment disposition and enforces per-transaction quota', async () => {
     const signup = await reqRaw('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'sec_receipt_user', password: 'StrongPassword1!' },
+      body: {
+        username: 'sec_receipt_user',
+        email: 'sec_receipt_user@example.com',
+        password: 'StrongPassword1!',
+      },
     });
     const cookie = signup.cookie;
 
@@ -479,7 +499,11 @@ describe('Security Audit Regression Tests (F-01 through F-12)', () => {
   it('F-09 & F-11: rejects out-of-horizon recurring dates, oversized arrays, escapes LIKE wildcards, and reassigns splits', async () => {
     const signup = await reqRaw('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'sec_bounds_user', password: 'StrongPassword1!' },
+      body: {
+        username: 'sec_bounds_user',
+        email: 'sec_bounds_user@example.com',
+        password: 'StrongPassword1!',
+      },
     });
     const cookie = signup.cookie;
 

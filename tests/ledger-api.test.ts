@@ -64,6 +64,7 @@ beforeAll(async () => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       username: 'ledger_tester',
+      email: 'ledger_tester@example.com',
       password: 'Password123!',
       currency: 'NPR',
     }),

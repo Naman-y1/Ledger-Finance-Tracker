@@ -1178,10 +1178,12 @@ export async function getReportsData(
 }
 
 export async function exportUserData(db: DB, userId: string): Promise<UserDataExport> {
-  const userRow = await db.queryOne<{ id: string; username: string; created_at: string }>(
-    'SELECT id, username, created_at FROM users WHERE id = ?',
-    [userId]
-  );
+  const userRow = await db.queryOne<{
+    id: string;
+    username: string;
+    email: string | null;
+    created_at: string;
+  }>('SELECT id, username, email, created_at FROM users WHERE id = ?', [userId]);
   if (!userRow) throw new Error('User not found');
 
   const [

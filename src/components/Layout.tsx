@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeftRight,
@@ -8,6 +8,7 @@ import {
   Hash,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Moon,
   PieChart,
@@ -26,6 +27,7 @@ import { useTheme } from '../lib/theme';
 import { useAuth } from '../lib/authContext';
 import { useLedger } from '../lib/ledgerContext';
 import { useToast } from '../lib/toast';
+import { api, ApiError } from '../lib/api';
 import { AccountSecurityModal } from './AccountSecurityModal';
 
 const NAV_ITEMS = [
@@ -41,7 +43,7 @@ const NAV_ITEMS = [
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme } = useTheme();
-  const { user, logout } = useAuth();
+  const { user, setUser, logout } = useAuth();
   const {
     openAddTransaction,
     currency,
@@ -56,8 +58,37 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [emailPromptDismissed, setEmailPromptDismissed] = useState(false);
+  const [missingEmailInput, setMissingEmailInput] = useState('');
+  const [savingEmail, setSavingEmail] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    setEmailPromptDismissed(false);
+    setMissingEmailInput('');
+  }, [user?.id]);
+
+  const handleSaveMissingEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = missingEmailInput.trim();
+    if (!cleaned || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      toast.error('Enter a valid email address');
+      return;
+    }
+
+    setSavingEmail(true);
+    try {
+      const res = await api.addEmail({ email: cleaned });
+      setUser(res.user);
+      setMissingEmailInput('');
+      toast.success('Email address added');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not add email address');
+    } finally {
+      setSavingEmail(false);
+    }
+  };
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -353,6 +384,58 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {user && !user.email && !emailPromptDismissed && (
+            <div className="mb-6 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-3.5 shadow-[var(--shadow-sm)]">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border)]">
+                    <Mail className="h-4 w-4" strokeWidth={1.6} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--text-primary)]">
+                      Add your email address
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Add an email so you can sign in with either your email or username.
+                    </p>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={handleSaveMissingEmail}
+                  className="flex flex-col gap-2 sm:flex-row sm:items-center sm:shrink-0"
+                >
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={missingEmailInput}
+                    onChange={(e) => setMissingEmailInput(e.target.value)}
+                    aria-label="Email address"
+                    className="h-9 w-full sm:w-56 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingEmail || !missingEmailInput.trim()}
+                      className="h-9 rounded-lg bg-[var(--btn-primary-bg)] px-3.5 text-xs font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-45"
+                    >
+                      {savingEmail ? 'Saving...' : 'Save email'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEmailPromptDismissed(true)}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      aria-label="Dismiss email prompt"
+                    >
+                      <span>Later</span>
+                      <X className="h-3.5 w-3.5" strokeWidth={1.6} />
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
           {children}
         </main>
       </div>

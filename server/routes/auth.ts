@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import type { DB } from '../db/database.js';
 import {
+  addEmailSchema,
   changePasswordSchema,
   loginSchema,
   passwordConfirmSchema,
@@ -11,6 +12,7 @@ import {
   verify2faLoginSchema,
 } from '../../shared/schemas.js';
 import {
+  addUserEmail,
   AuthError,
   changeUserPassword,
   clearSessionCookie,
@@ -217,6 +219,29 @@ export function createAuthRouter(
       const result = await changeUserPassword(db, userId, parsed.data, extractRequestMeta(req));
       setSessionCookie(req, res, result.token);
       res.json({ user: result.user });
+    } catch (err) {
+      if (err instanceof AuthError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  router.post('/email', requireAuth(db), sensitiveAuthLimit, async (req, res) => {
+    const parsed = addEmailSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Enter a valid email address',
+        fieldErrors: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+
+    try {
+      const userId = getAuthUserId(req);
+      const user = await addUserEmail(db, userId, parsed.data.email, extractRequestMeta(req));
+      res.json({ user });
     } catch (err) {
       if (err instanceof AuthError) {
         res.status(err.status).json({ error: err.message });

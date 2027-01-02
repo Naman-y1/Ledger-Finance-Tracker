@@ -13,13 +13,22 @@ interface AuthContextValue {
   authLoading: boolean;
   pendingRecoveryCodes: string[] | null;
   refreshAuth: () => Promise<void>;
-  login: (username: string, password: string) => Promise<LoginStepResult>;
+  login: (identifier: string, password: string) => Promise<LoginStepResult>;
   verify2faLogin: (
     challengeToken: string,
     code: string
   ) => Promise<{ usedRecoveryCode: boolean }>;
-  signup: (username: string, password: string, currency: SupportedCurrency) => Promise<void>;
-  resetPassword: (username: string, recoveryCode: string, newPassword: string) => Promise<number>;
+  signup: (
+    username: string,
+    email: string,
+    password: string,
+    currency: SupportedCurrency
+  ) => Promise<void>;
+  resetPassword: (
+    identifier: string,
+    recoveryCode: string,
+    newPassword: string
+  ) => Promise<number>;
   logout: () => Promise<void>;
   setUser: (user: AuthUser | null) => void;
   showRecoveryCodes: (codes: string[]) => void;
@@ -65,8 +74,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [clearClientSession]);
 
   const login = useCallback(
-    async (username: string, password: string): Promise<LoginStepResult> => {
-      const res = await api.login({ username, password });
+    async (identifier: string, password: string): Promise<LoginStepResult> => {
+      const res = await api.login({ identifier, password });
       if (res.requires_2fa && res.challenge_token) {
         return { requires2fa: true, challengeToken: res.challenge_token };
       }
@@ -85,8 +94,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signup = useCallback(
-    async (username: string, password: string, currency: SupportedCurrency) => {
-      const res = await api.signup({ username, password, currency });
+    async (username: string, email: string, password: string, currency: SupportedCurrency) => {
+      const res = await api.signup({ username, email, password, currency });
       setUser(res.user);
       setPendingRecoveryCodes(res.recoveryCodes);
     },
@@ -94,8 +103,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resetPassword = useCallback(
-    async (username: string, recoveryCode: string, newPassword: string) => {
-      const res = await api.resetPassword({ username, recoveryCode, newPassword });
+    async (identifier: string, recoveryCode: string, newPassword: string) => {
+      const res = await api.resetPassword({ identifier, recoveryCode, newPassword });
       setUser(res.user);
       return res.remaining_recovery_codes;
     },

@@ -96,8 +96,14 @@ export function createAuthRateLimitMiddleware(
       return;
     }
 
-    if (opts.includeUsernameKey && typeof req.body?.username === 'string' && req.body.username.trim()) {
-      const uname = req.body.username.trim().toLowerCase();
+    const rawAccountKey =
+      typeof req.body?.identifier === 'string' && req.body.identifier.trim()
+        ? req.body.identifier.trim()
+        : typeof req.body?.username === 'string' && req.body.username.trim()
+          ? req.body.username.trim()
+          : '';
+    if (opts.includeUsernameKey && rawAccountKey) {
+      const uname = rawAccountKey.toLowerCase();
       const userCheck = limiter.consume(`${action}:user:${uname}`, rule);
       if (!userCheck.allowed) {
         res.setHeader('Retry-After', String(userCheck.retryAfterSec));

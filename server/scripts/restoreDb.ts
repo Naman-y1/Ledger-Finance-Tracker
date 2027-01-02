@@ -38,10 +38,13 @@ const TABLE_COLUMNS: Record<BackupTableName, readonly string[]> = {
     'id',
     'username',
     'username_lower',
+    'email',
+    'email_lower',
     'password_hash',
     'totp_secret',
     'totp_pending_secret',
     'totp_enabled',
+    'totp_last_used_step',
     'created_at',
   ],
   sessions: [

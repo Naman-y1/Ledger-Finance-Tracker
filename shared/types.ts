@@ -20,6 +20,7 @@ export interface AppSettings {
 export interface AuthUser {
   id: string;
   username: string;
+  email: string | null;
   created_at: string;
   remaining_recovery_codes: number;
   totp_enabled: boolean;
@@ -76,6 +77,7 @@ export interface UserDataExport {
   user: {
     id: string;
     username: string;
+    email: string | null;
     created_at: string;
   };
   settings: AppSettings;

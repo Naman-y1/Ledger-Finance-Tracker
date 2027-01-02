@@ -20,7 +20,9 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
     (location.state as { from?: string } | null)?.from || '/dashboard';
 
   const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [identifier, setIdentifier] = useState('');
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
@@ -79,12 +81,15 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
     e.preventDefault();
     setError('');
 
-    if (!username.trim()) {
-      setError('Username is required');
-      return;
-    }
-
     if (mode === 'signup') {
+      if (!username.trim()) {
+        setError('Username is required');
+        return;
+      }
+      if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        setError('Enter a valid email address');
+        return;
+      }
       if (password.length < 8) {
         setError('Password must be at least 8 characters');
         return;
@@ -93,6 +98,9 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
         setError('Passwords do not match');
         return;
       }
+    } else if (!identifier.trim()) {
+      setError('Email or username is required');
+      return;
     }
 
     if (mode === 'reset') {
@@ -113,7 +121,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        const res = await login(username.trim(), password);
+        const res = await login(identifier.trim(), password);
         if (res.requires2fa && res.challengeToken) {
           setChallengeToken(res.challengeToken);
           setTwoFaCode('');
@@ -121,10 +129,10 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
         }
         toast.success('Signed in');
       } else if (mode === 'signup') {
-        await signup(username.trim(), password, currency);
+        await signup(username.trim(), email.trim(), password, currency);
         toast.success('Account created');
       } else {
-        const remaining = await resetPassword(username.trim(), recoveryCode.trim(), password);
+        const remaining = await resetPassword(identifier.trim(), recoveryCode.trim(), password);
         toast.success(`Password reset (${remaining} recovery codes remaining)`);
       }
       navigate(redirectTarget, { replace: true });
@@ -184,8 +192,9 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
                   Enter authenticator code
                 </h1>
                 <p className="text-sm text-[var(--text-secondary)]">
-                  Open your authenticator app for @{username.trim()} or enter one of your saved
-                  recovery codes
+                  Open your authenticator app for{' '}
+                  {identifier.trim().includes('@') ? identifier.trim() : `@${identifier.trim()}`} or
+                  enter one of your saved recovery codes
                 </p>
               </div>
 
@@ -281,20 +290,52 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
               )}
 
               <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                    Username
-                  </label>
-                  <input
-                    type="text"
-                    autoFocus
-                    autoComplete="username"
-                    placeholder="yourname"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                  />
-                </div>
+                {mode === 'signup' ? (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                        Username
+                      </label>
+                      <input
+                        type="text"
+                        autoFocus
+                        autoComplete="username"
+                        placeholder="yourname"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        autoComplete="email"
+                        placeholder="you@example.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                      Email or username
+                    </label>
+                    <input
+                      type="text"
+                      autoFocus
+                      autoComplete="username"
+                      placeholder="you@example.com or yourname"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    />
+                  </div>
+                )}
 
                 {mode === 'reset' && (
                   <div>

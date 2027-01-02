@@ -156,7 +156,12 @@ describe('6-Pillar Full-Stack Features & Multi-User Isolation', () => {
     // Sign up User A and User B
     const a = await reqJson<{ user: { id: string }; recoveryCodes: string[] }>('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'pillar_a', password: 'StrongPasswordA1!', currency: 'NPR' },
+      body: {
+        username: 'pillar_a',
+        email: 'pillar_a@example.com',
+        password: 'StrongPasswordA1!',
+        currency: 'NPR',
+      },
       userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0',
     });
     expect(a.status).toBe(201);
@@ -166,7 +171,12 @@ describe('6-Pillar Full-Stack Features & Multi-User Isolation', () => {
 
     const b = await reqJson<{ user: { id: string } }>('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'pillar_b', password: 'StrongPasswordB1!', currency: 'NPR' },
+      body: {
+        username: 'pillar_b',
+        email: 'pillar_b@example.com',
+        password: 'StrongPasswordB1!',
+        currency: 'NPR',
+      },
     });
     expect(b.status).toBe(201);
     cookieB = b.cookie;

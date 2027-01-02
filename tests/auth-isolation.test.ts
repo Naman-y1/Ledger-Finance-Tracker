@@ -97,15 +97,16 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
 
   it('signs up with scrypt hash, httpOnly SameSite=Strict session cookie, 8 recovery codes, default categories, and empty tracker', async () => {
     const signup = await reqJson<{
-      user: { id: string; username: string; remaining_recovery_codes: number };
+      user: { id: string; username: string; email: string | null; remaining_recovery_codes: number };
       recoveryCodes: string[];
     }>('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'alice', password: 'AlicePassword123!' },
+      body: { username: 'alice', email: 'alice@example.com', password: 'AlicePassword123!' },
     });
 
     expect(signup.status).toBe(201);
     expect(signup.data.user.username).toBe('alice');
+    expect(signup.data.user.email).toBe('alice@example.com');
     expect(signup.data.user.remaining_recovery_codes).toBe(8);
     expect(signup.data.recoveryCodes).toHaveLength(8);
 
@@ -165,7 +166,11 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
       recoveryCodes: string[];
     }>('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'recovery_user', password: 'InitialPassword1!' },
+      body: {
+        username: 'recovery_user',
+        email: 'recovery_user@example.com',
+        password: 'InitialPassword1!',
+      },
     });
     expect(signup.status).toBe(201);
     const firstSession = signup.cookie;
@@ -174,7 +179,11 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
     // Second login creates a second session
     const secondLogin = await reqJson<{ user: { id: string } }>('/api/auth/login', {
       method: 'POST',
-      body: { username: 'recovery_user', password: 'InitialPassword1!' },
+      body: {
+        username: 'recovery_user',
+        email: 'recovery_user@example.com',
+        password: 'InitialPassword1!',
+      },
     });
     expect(secondLogin.status).toBe(200);
     const secondSession = secondLogin.cookie;
@@ -194,7 +203,11 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
     // Old password rejected
     const badLogin = await reqJson('/api/auth/login', {
       method: 'POST',
-      body: { username: 'recovery_user', password: 'InitialPassword1!' },
+      body: {
+        username: 'recovery_user',
+        email: 'recovery_user@example.com',
+        password: 'InitialPassword1!',
+      },
     });
     expect(badLogin.status).toBe(401);
 
@@ -238,11 +251,21 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
   it('strictly prevents User A from viewing, modifying, referencing, exporting, or deleting User B data', async () => {
     const signupA = await reqJson<{ user: { id: string } }>('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'user_alpha', password: 'AlphaPassword1!', currency: 'NPR' },
+      body: {
+        username: 'user_alpha',
+        email: 'user_alpha@example.com',
+        password: 'AlphaPassword1!',
+        currency: 'NPR',
+      },
     });
     const signupB = await reqJson<{ user: { id: string } }>('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'user_beta', password: 'BetaPassword1!', currency: 'USD' },
+      body: {
+        username: 'user_beta',
+        email: 'user_beta@example.com',
+        password: 'BetaPassword1!',
+        currency: 'USD',
+      },
     });
     const cookieA = signupA.cookie;
     const cookieB = signupB.cookie;
@@ -645,13 +668,21 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
         await fetch(`${url}/api/auth/signup`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: `rl_user_${i}`, password: 'Password123!' }),
+          body: JSON.stringify({
+            username: `rl_user_${i}`,
+            email: `rl_user_${i}@example.com`,
+            password: 'Password123!',
+          }),
         });
       }
       const blockedSignup = await fetch(`${url}/api/auth/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'rl_user_3', password: 'Password123!' }),
+        body: JSON.stringify({
+          username: 'rl_user_3',
+          email: 'rl_user_3@example.com',
+          password: 'Password123!',
+        }),
       });
       expect(blockedSignup.status).toBe(429);
     } finally {
@@ -687,7 +718,11 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
     // First stranger signs up — MUST NOT receive legacy data!
     const stranger = await reqJson('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'first_stranger', password: 'StrangerPassword1!' },
+      body: {
+        username: 'first_stranger',
+        email: 'first_stranger@example.com',
+        password: 'StrangerPassword1!',
+      },
     });
     expect(stranger.status).toBe(201);
     const strangerAccs = await reqJson<{ items: unknown[] }>('/api/accounts', {
@@ -698,7 +733,11 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
     // Real owner signs up, then runs the one-time local claim script
     const owner = await reqJson('/api/auth/signup', {
       method: 'POST',
-      body: { username: 'real_owner', password: 'OwnerPassword1!' },
+      body: {
+        username: 'real_owner',
+        email: 'real_owner@example.com',
+        password: 'OwnerPassword1!',
+      },
     });
     expect(owner.status).toBe(201);
 
@@ -738,5 +777,263 @@ describe('Phase 1: Multi-user Auth, Security & Data Isolation', () => {
     } finally {
       await restoreTarget.cleanup();
     }
+  });
+
+  it('requires unique email on signup and supports login/reset/rate-limiting by either email or username (plus legacy NULL email users)', async () => {
+    // 1. Missing or invalid email rejected with 400
+    expect(
+      (
+        await reqJson('/api/auth/signup', {
+          method: 'POST',
+          body: { username: 'no_email_user', password: 'StrongPassword1!' },
+        })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await reqJson('/api/auth/signup', {
+          method: 'POST',
+          body: { username: 'bad_email_user', email: 'not-an-email', password: 'StrongPassword1!' },
+        })
+      ).status
+    ).toBe(400);
+
+    // 2. Valid signup stores email & returns it on /me
+    const signup = await reqJson<{
+      user: { id: string; username: string; email: string | null };
+      recoveryCodes: string[];
+    }>('/api/auth/signup', {
+      method: 'POST',
+      body: {
+        username: 'dual_login_user',
+        email: 'DualUser@Example.COM',
+        password: 'StrongPassword1!',
+      },
+    });
+    expect(signup.status).toBe(201);
+    expect(signup.data.user.email).toBe('DualUser@Example.COM');
+
+    // Duplicate email (case-insensitive) rejected with 409
+    const dupEmail = await reqJson('/api/auth/signup', {
+      method: 'POST',
+      body: {
+        username: 'another_user',
+        email: 'dualuser@example.com',
+        password: 'StrongPassword1!',
+      },
+    });
+    expect(dupEmail.status).toBe(409);
+
+    // 3. Login works with username OR email (mixed case) via identifier or legacy username field
+    const byUsername = await reqJson<{ user: { id: string; email: string | null } }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: { identifier: 'dual_login_user', password: 'StrongPassword1!' },
+      }
+    );
+    expect(byUsername.status).toBe(200);
+    expect(byUsername.data.user.id).toBe(signup.data.user.id);
+
+    const byEmail = await reqJson<{ user: { id: string; email: string | null } }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: { identifier: 'DUALUSER@example.com', password: 'StrongPassword1!' },
+      }
+    );
+    expect(byEmail.status).toBe(200);
+    expect(byEmail.data.user.id).toBe(signup.data.user.id);
+    expect(byEmail.data.user.email).toBe('DualUser@Example.COM');
+
+    const byLegacyUsernameField = await reqJson<{ user: { id: string } }>('/api/auth/login', {
+      method: 'POST',
+      body: { username: 'dual_login_user', password: 'StrongPassword1!' },
+    });
+    expect(byLegacyUsernameField.status).toBe(200);
+
+    // Wrong password or unknown email fails with 401
+    expect(
+      (
+        await reqJson('/api/auth/login', {
+          method: 'POST',
+          body: { identifier: 'dualuser@example.com', password: 'WrongPassword!' },
+        })
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await reqJson('/api/auth/login', {
+          method: 'POST',
+          body: { identifier: 'missing@example.com', password: 'StrongPassword1!' },
+        })
+      ).status
+    ).toBe(401);
+
+    // 4. Recovery code password reset works using email
+    const resetByEmail = await reqJson<{ user: { id: string }; remaining_recovery_codes: number }>(
+      '/api/auth/reset-password',
+      {
+        method: 'POST',
+        body: {
+          identifier: 'dualuser@example.com',
+          recoveryCode: signup.data.recoveryCodes[0],
+          newPassword: 'BrandNewPassword2!',
+        },
+      }
+    );
+    expect(resetByEmail.status).toBe(200);
+    expect(resetByEmail.data.user.id).toBe(signup.data.user.id);
+    expect(resetByEmail.data.remaining_recovery_codes).toBe(7);
+
+    // 5. Legacy user with email = NULL can still log in with username
+    await handle.db.execute(
+      'UPDATE users SET email = NULL, email_lower = NULL WHERE id = ?',
+      [signup.data.user.id]
+    );
+    const legacyLogin = await reqJson<{ user: { id: string; email: string | null } }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: { identifier: 'dual_login_user', password: 'BrandNewPassword2!' },
+      }
+    );
+    expect(legacyLogin.status).toBe(200);
+    expect(legacyLogin.data.user.email).toBeNull();
+
+    // 6. Rate limiter still enforces per-account throttling when using { identifier: email }
+    const tightEmailApp = createApp(handle.db, {
+      rateLimits: {
+        login: { windowMs: 60_000, maxRequests: 2 },
+      },
+    });
+    const tightEmailServer = await new Promise<Server>((resolve) => {
+      const s = tightEmailApp.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const emailPort = (tightEmailServer.address() as AddressInfo).port;
+    try {
+      for (let i = 0; i < 2; i++) {
+        const res = await fetch(`http://127.0.0.1:${emailPort}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier: 'ThrottleMe@Example.com', password: 'bad' }),
+        });
+        expect(res.status).toBe(401);
+      }
+      const blocked = await fetch(`http://127.0.0.1:${emailPort}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: 'throttleme@example.com', password: 'bad' }),
+      });
+      expect(blocked.status).toBe(429);
+    } finally {
+      await new Promise<void>((resolve) => tightEmailServer.close(() => resolve()));
+    }
+  });
+
+  it('allows adding an email after sign-in only when the user does not have one yet', async () => {
+    // 1. Unauthenticated request rejected
+    expect(
+      (
+        await reqJson('/api/auth/email', {
+          method: 'POST',
+          body: { email: 'anon@example.com' },
+        })
+      ).status
+    ).toBe(401);
+
+    // 2. User A signs up with an existing email
+    const existing = await reqJson<{ user: { id: string; email: string | null } }>(
+      '/api/auth/signup',
+      {
+        method: 'POST',
+        body: {
+          username: 'email_taken_owner',
+          email: 'taken@example.com',
+          password: 'StrongPassword1!',
+        },
+      }
+    );
+    expect(existing.status).toBe(201);
+
+    // 3. Legacy User B has email = NULL
+    const legacySignup = await reqJson<{ user: { id: string; email: string | null } }>(
+      '/api/auth/signup',
+      {
+        method: 'POST',
+        body: {
+          username: 'legacy_no_email',
+          email: 'temp_legacy@example.com',
+          password: 'StrongPassword1!',
+        },
+      }
+    );
+    expect(legacySignup.status).toBe(201);
+    const legacyCookie = legacySignup.cookie;
+    await handle.db.execute('UPDATE users SET email = NULL, email_lower = NULL WHERE id = ?', [
+      legacySignup.data.user.id,
+    ]);
+
+    // Invalid email rejected with 400
+    expect(
+      (
+        await reqJson('/api/auth/email', {
+          method: 'POST',
+          cookie: legacyCookie,
+          body: { email: 'not-valid' },
+        })
+      ).status
+    ).toBe(400);
+
+    // Duplicate email (case-insensitive) rejected with 409
+    expect(
+      (
+        await reqJson('/api/auth/email', {
+          method: 'POST',
+          cookie: legacyCookie,
+          body: { email: 'TAKEN@example.com' },
+        })
+      ).status
+    ).toBe(409);
+
+    // Adding a valid unused email succeeds and persists on /me
+    const added = await reqJson<{ user: { id: string; email: string | null } }>('/api/auth/email', {
+      method: 'POST',
+      cookie: legacyCookie,
+      body: { email: 'LegacyAdded@Example.com' },
+    });
+    expect(added.status).toBe(200);
+    expect(added.data.user.email).toBe('LegacyAdded@Example.com');
+
+    const me = await reqJson<{ user: { email: string | null } }>('/api/auth/me', {
+      cookie: legacyCookie,
+    });
+    expect(me.status).toBe(200);
+    expect(me.data.user.email).toBe('LegacyAdded@Example.com');
+
+    // Can now log in using the newly added email
+    const loginWithAdded = await reqJson<{ user: { id: string; email: string | null } }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: { identifier: 'legacyadded@example.com', password: 'StrongPassword1!' },
+      }
+    );
+    expect(loginWithAdded.status).toBe(200);
+    expect(loginWithAdded.data.user.id).toBe(legacySignup.data.user.id);
+
+    // Audit log records email_added
+    const logs = await reqJson<{ items: Array<{ event_type: string }> }>('/api/auth/audit-logs', {
+      cookie: legacyCookie,
+    });
+    expect(logs.data.items.some((l) => l.event_type === 'email_added')).toBe(true);
+
+    // Calling again when email is already set returns 409
+    const secondTry = await reqJson('/api/auth/email', {
+      method: 'POST',
+      cookie: legacyCookie,
+      body: { email: 'another@example.com' },
+    });
+    expect(secondTry.status).toBe(409);
   });
 });

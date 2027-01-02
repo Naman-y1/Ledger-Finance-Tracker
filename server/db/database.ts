@@ -193,6 +193,29 @@ async function ensureColumn(db: DB, table: string, column: string, definition: s
   }
 }
 
+async function hasIndex(db: DB, table: string, indexName: string): Promise<boolean> {
+  const row = await db.queryOne<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt
+     FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
+    [table, indexName]
+  );
+  return Number(row?.cnt ?? 0) > 0;
+}
+
+async function ensureUniqueIndex(
+  db: DB,
+  table: string,
+  indexName: string,
+  columnSql: string
+): Promise<void> {
+  if (!(await hasIndex(db, table, indexName))) {
+    await db.execute(
+      `ALTER TABLE \`${table}\` ADD UNIQUE INDEX \`${indexName}\` (${columnSql})`
+    );
+  }
+}
+
 async function ensureUserIdColumn(db: DB, table: string): Promise<void> {
   if (!(await hasColumn(db, table, 'user_id'))) {
     await db.execute(
@@ -222,12 +245,15 @@ export async function initializeSchema(db: DB): Promise<void> {
       id VARCHAR(36) PRIMARY KEY,
       username VARCHAR(32) NOT NULL,
       username_lower VARCHAR(32) NOT NULL UNIQUE,
+      email VARCHAR(254) NULL,
+      email_lower VARCHAR(254) NULL,
       password_hash VARCHAR(255) NOT NULL,
       totp_secret VARCHAR(255) NULL,
       totp_pending_secret VARCHAR(255) NULL,
       totp_enabled TINYINT NOT NULL DEFAULT 0,
       totp_last_used_step BIGINT NULL,
-      created_at VARCHAR(32) NOT NULL
+      created_at VARCHAR(32) NOT NULL,
+      UNIQUE KEY uq_users_email_lower (email_lower)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
@@ -536,6 +562,9 @@ export async function initializeSchema(db: DB): Promise<void> {
   await ensureUserIdColumn(db, 'transactions');
   await ensureUserIdColumn(db, 'budgets');
 
+  await ensureColumn(db, 'users', 'email', 'email VARCHAR(254) NULL');
+  await ensureColumn(db, 'users', 'email_lower', 'email_lower VARCHAR(254) NULL');
+  await ensureUniqueIndex(db, 'users', 'uq_users_email_lower', 'email_lower');
   await ensureColumn(db, 'users', 'totp_secret', 'totp_secret VARCHAR(255) NULL');
   await ensureColumn(db, 'users', 'totp_pending_secret', 'totp_pending_secret VARCHAR(255) NULL');
   await ensureColumn(db, 'users', 'totp_enabled', 'totp_enabled TINYINT NOT NULL DEFAULT 0');

@@ -105,12 +105,13 @@ export const api = {
   },
   signup(body: {
     username: string;
+    email: string;
     password: string;
     currency?: SupportedCurrency;
   }): Promise<SignupResponse> {
     return request('/api/auth/signup', { method: 'POST', body: JSON.stringify(body) });
   },
-  login(body: { username: string; password: string }): Promise<LoginResponse> {
+  login(body: { identifier: string; password: string }): Promise<LoginResponse> {
     return request('/api/auth/login', { method: 'POST', body: JSON.stringify(body) });
   },
   verify2faLogin(body: {
@@ -123,7 +124,7 @@ export const api = {
     return request('/api/auth/logout', { method: 'POST' });
   },
   resetPassword(body: {
-    username: string;
+    identifier: string;
     recoveryCode: string;
     newPassword: string;
   }): Promise<ResetPasswordResponse> {
@@ -134,6 +135,9 @@ export const api = {
     newPassword: string;
   }): Promise<{ user: AuthUser }> {
     return request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(body) });
+  },
+  addEmail(body: { email: string }): Promise<{ user: AuthUser }> {
+    return request('/api/auth/email', { method: 'POST', body: JSON.stringify(body) });
   },
   regenerateRecoveryCodes(body: {
     password: string;

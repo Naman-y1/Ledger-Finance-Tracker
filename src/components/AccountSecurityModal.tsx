@@ -7,6 +7,7 @@ import {
   Download,
   History,
   KeyRound,
+  Mail,
   Monitor,
   RefreshCw,
   ShieldCheck,
@@ -29,6 +30,7 @@ type SecurityTab = 'security' | 'sessions' | 'twofa' | 'audit' | 'data';
 
 const AUDIT_LABELS: Record<string, string> = {
   signup: 'Account created',
+  email_added: 'Email added',
   login_success: 'Signed in',
   login_failed: 'Failed sign-in',
   login_2fa_failed: 'Failed 2FA check',
@@ -48,6 +50,10 @@ export function AccountSecurityModal({ open, onClose }: AccountSecurityModalProp
   const toast = useToast();
 
   const [tab, setTab] = useState<SecurityTab>('security');
+
+  // Add email (shown only when account has no email yet)
+  const [newEmail, setNewEmail] = useState('');
+  const [savingEmail, setSavingEmail] = useState(false);
 
   // Change password state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -163,6 +169,27 @@ export function AccountSecurityModal({ open, onClose }: AccountSecurityModalProp
       toast.error(err instanceof ApiError ? err.message : 'Could not regenerate recovery codes');
     } finally {
       setRegenerating(false);
+    }
+  };
+
+  const handleAddEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newEmail.trim();
+    if (!cleaned || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      toast.error('Enter a valid email address');
+      return;
+    }
+
+    setSavingEmail(true);
+    try {
+      const res = await api.addEmail({ email: cleaned });
+      setUser(res.user);
+      setNewEmail('');
+      toast.success('Email address added');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not add email address');
+    } finally {
+      setSavingEmail(false);
     }
   };
 
@@ -316,7 +343,11 @@ export function AccountSecurityModal({ open, onClose }: AccountSecurityModalProp
       open={open}
       onClose={onClose}
       title={`Account & security — @${user.username}`}
-      subtitle="Manage password, active devices, authenticator 2FA, security audit log, and data"
+      subtitle={
+        user.email
+          ? `${user.email} · Manage password, active devices, 2FA, audit log, and data`
+          : 'Manage password, active devices, authenticator 2FA, security audit log, and data'
+      }
       maxWidthClass="max-w-2xl"
     >
       <div className="space-y-5">
@@ -362,6 +393,39 @@ export function AccountSecurityModal({ open, onClose }: AccountSecurityModalProp
                 <p className="text-[var(--text-muted)]">Used for password reset & 2FA backup</p>
               </div>
             </div>
+
+            {!user.email && (
+              <form
+                onSubmit={handleAddEmail}
+                className="space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-4"
+              >
+                <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                  <Mail className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.6} />
+                  <span>Add email address</span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  No email is linked to this account yet. Add one to sign in with either your email
+                  or username.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    className="h-9 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs text-[var(--text-primary)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingEmail || !newEmail.trim()}
+                    className="h-9 rounded-lg bg-[var(--btn-primary-bg)] px-3.5 text-xs font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-45"
+                  >
+                    {savingEmail ? 'Saving...' : 'Save email'}
+                  </button>
+                </div>
+              </form>
+            )}
 
             <form onSubmit={handleChangePassword} className="space-y-3">
               <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
